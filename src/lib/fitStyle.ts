@@ -18,7 +18,7 @@ export const FIT_STYLES: Record<
     tone: 'text-emerald-600 dark:text-emerald-400',
     icon: '✓',
     label: 'Fits',
-    description: `Fits comfortably — total is at or below ${FITS_PCT}% of your RAM budget.`,
+    description: `Fits comfortably — total is at or below ${FITS_PCT}% of your memory budget.`,
   },
   tight: {
     tone: 'text-amber-600 dark:text-amber-400',
@@ -27,12 +27,12 @@ export const FIT_STYLES: Record<
     // monochrome check / cross glyphs.
     icon: '⚠︎',
     label: 'Tight',
-    description: `Tight fit — total uses more than ${FITS_PCT}% of your RAM budget. Real-world overhead may push it over.`,
+    description: `Tight fit — total uses more than ${FITS_PCT}% of your memory budget. Real-world overhead may push it over.`,
   },
   over: {
     tone: 'text-rose-600 dark:text-rose-400',
     icon: '✗',
     label: "Doesn't fit",
-    description: "Doesn't fit — total exceeds your RAM budget at this quant.",
+    description: "Doesn't fit — total exceeds your memory budget at this quant.",
   },
 };

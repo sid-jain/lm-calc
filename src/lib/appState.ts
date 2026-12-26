@@ -1,4 +1,11 @@
-import { DEFAULT_BW, DEFAULT_CTX, DEFAULT_DEVICE_ID, DEFAULT_MIN_TPS, DEFAULT_RAM } from './config';
+import {
+  DEFAULT_BW,
+  DEFAULT_CTX,
+  DEFAULT_DEVICE_ID,
+  DEFAULT_MIN_TPS,
+  DEFAULT_RAM,
+  MAX_SERIES,
+} from './config';
 import { DEFAULT_KV_CACHE_QUANT_ID } from './kvCacheQuants';
 import { AUTO_QUANT_ID } from './quants';
 
@@ -16,14 +23,30 @@ export interface RecommendState {
   excludedDevs: string[];
 }
 
-// One line on the Charts view. Color is index-derived (not stored), so the
-// tuple `(modelId, gpuId, weightQuantId, kvQuantId)` is the entire identity
-// — also serves as the dedup key in ADD_SERIES.
+// One line on the Charts view. The tuple `(modelId, gpuId, weightQuantId, kvQuantId)` is
+// the entire identity — also the dedup key in ADD_SERIES. colorSlot is presentation only.
 export interface Series {
   modelId: string;
   gpuId: string;
   weightQuantId: string;
   kvQuantId: string;
+  // Palette slot, fixed when the series is added so removing another series doesn't
+  // recolour this one. Not part of the identity (seriesKey) and not in the URL.
+  colorSlot?: number;
+}
+
+// Cap at MAX_SERIES and give every series a distinct colour slot, keeping slots already
+// assigned. Used for URL-loaded lists (which carry no slots) and on every add.
+export function withColorSlots(series: Series[]): Series[] {
+  const capped = series.slice(0, MAX_SERIES);
+  const used = new Set(capped.map((s) => s.colorSlot).filter((c): c is number => c !== undefined));
+  let next = 0;
+  return capped.map((s) => {
+    if (s.colorSlot !== undefined) return s;
+    while (used.has(next)) next++;
+    used.add(next);
+    return { ...s, colorSlot: next };
+  });
 }
 
 export type View = 'calculator' | 'methodology' | 'charts';
@@ -51,7 +74,9 @@ export type Action =
   // Used by the popstate handler to re-hydrate after the user hits browser
   // back/forward. Performs a deep merge on top of INITIAL_STATE so the state
   // ends up exactly mirroring whatever's in the URL right now.
-  | { type: 'HYDRATE'; partial: Partial<AppState> };
+  // keepCalculator: the URL is a Charts/Methodology one, which carries no calculator
+  // params; keep the in-session profile instead of resetting it to defaults.
+  | { type: 'HYDRATE'; partial: Partial<AppState>; keepCalculator?: boolean };
 
 export function seriesKey(s: Series): string {
   return `${s.modelId}|${s.gpuId}|${s.weightQuantId}|${s.kvQuantId}`;
@@ -100,7 +125,10 @@ export function reducer(state: AppState, action: Action): AppState {
       // Dedup by tuple — adding the same combo twice is a no-op (and would
       // render two identical lines on top of each other anyway).
       if (state.series.some((s) => seriesKey(s) === key)) return state;
-      return { ...state, series: [...state.series, action.series] };
+      if (state.series.length >= MAX_SERIES) return state;
+      // A caller-supplied slot could collide with one in use; always assign a fresh one.
+      const fresh = { ...action.series, colorSlot: undefined };
+      return { ...state, series: withColorSlots([...state.series, fresh]) };
     }
     case 'REMOVE_SERIES':
       return { ...state, series: state.series.filter((_, i) => i !== action.index) };
@@ -108,14 +136,32 @@ export function reducer(state: AppState, action: Action): AppState {
       return { ...state, series: [] };
     case 'SET_VIEW':
       return { ...state, view: action.view };
-    case 'HYDRATE':
+    case 'HYDRATE': {
+      const series = hydrateSeries(state.series, action.partial);
+      if (action.keepCalculator) {
+        return { ...state, series, view: action.partial.view ?? INITIAL_STATE.view };
+      }
       return {
         ...INITIAL_STATE,
         ...action.partial,
         profile: { ...INITIAL_STATE.profile, ...action.partial.profile },
         recommend: { ...INITIAL_STATE.recommend, ...action.partial.recommend },
-        series: action.partial.series ?? INITIAL_STATE.series,
+        series,
         view: action.partial.view ?? INITIAL_STATE.view,
       };
+    }
   }
+}
+
+// Series after Back/Forward. Only Charts URLs carry the list; Calculator / Methodology
+// entries omit it, so the in-session list is kept rather than wiped. Series already on
+// screen keep their colour slots (the URL doesn't store them).
+function hydrateSeries(current: Series[], partial: Partial<AppState>): Series[] {
+  if (partial.series === undefined) {
+    return partial.view === 'charts' ? [] : current;
+  }
+  const slotByKey = new Map(current.map((s) => [seriesKey(s), s.colorSlot]));
+  return withColorSlots(
+    partial.series.map((s) => ({ ...s, colorSlot: slotByKey.get(seriesKey(s)) })),
+  );
 }

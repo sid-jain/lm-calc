@@ -3,11 +3,16 @@ import { rejectionLabel } from './rejectionLabel';
 
 describe('rejectionLabel', () => {
   test('no_quant_fits_ram shows the minimum required RAM', () => {
-    expect(rejectionLabel({ type: 'no_quant_fits_ram', minRamGB: 16.42 })).toBe('Needs ≥16.4 GB');
+    // Rounded up, so the label never reads at-or-below a budget it exceeds.
+    expect(rejectionLabel({ type: 'no_quant_fits_ram', minRamGB: 16.42 })).toBe('Needs ≥16.5 GB');
+    expect(rejectionLabel({ type: 'no_quant_fits_ram', minRamGB: 16.04 })).toBe('Needs ≥16.1 GB');
+    expect(rejectionLabel({ type: 'no_quant_fits_ram', minRamGB: 16 })).toBe('Needs ≥16.0 GB');
   });
 
-  test('too_slow rounds tps to integer when ≥ 1', () => {
-    expect(rejectionLabel({ type: 'too_slow', maxLowTps: 11.6 })).toBe('Max 12 tok/s');
+  test('too_slow floors tps to an integer when ≥ 1', () => {
+    // Rounded down, so 9.6 against a 10 tok/s floor doesn't read "Max 10".
+    expect(rejectionLabel({ type: 'too_slow', maxLowTps: 11.6 })).toBe('Max 11 tok/s');
+    expect(rejectionLabel({ type: 'too_slow', maxLowTps: 9.6 })).toBe('Max 9 tok/s');
   });
 
   test('too_slow shows "<1" when sub-unit', () => {

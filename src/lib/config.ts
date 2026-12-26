@@ -2,7 +2,8 @@
 export const DEFAULT_RAM = 16;
 export const DEFAULT_CTX = 8192;
 export const DEFAULT_QUANT_ID = 'q4_k_m';
-export const DEFAULT_DEVICE_ID = 'apple-m3-pro';
+// M4 ships with 16 GB (the M3 Pro never did: 18/36 GB), so the default pair is a real Mac.
+export const DEFAULT_DEVICE_ID = 'apple-m4';
 export const DEFAULT_BW = 150;
 
 // Memory bucket thresholds (as a fraction of ramGB).
@@ -13,3 +14,19 @@ export const BUCKET_FITS_THRESHOLD = 0.9;
 
 // Default recommender constraints
 export const DEFAULT_MIN_TPS = 10;
+
+// Above this decode depth, quantized (non-FP16) KV stops being bandwidth-bound: dequant
+// compute dominates. The measurement tests skip the speed band there and the decode chart
+// shades it. See METHODOLOGY.md "Decode speed limits".
+export const COMPUTE_DOMINATED_DEPTH = 16384;
+
+// Charts: one series per palette colour (the palette in chartScales.ts has this many).
+export const MAX_SERIES = 6;
+
+// Input limits, shared by the controls and the URL parser so a hand-edited link can't
+// set a value the UI can't display.
+export const RAM_MIN = 1;
+export const RAM_MAX = 1024;
+export const MIN_TPS_MAX = 100;
+export const BW_MIN = 1;
+export const BW_MAX = 20000;

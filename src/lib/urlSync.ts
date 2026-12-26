@@ -1,9 +1,11 @@
 import type { AppState, Profile, RecommendState, Series, View } from './appState';
-import { INITIAL_STATE } from './appState';
-import { DEVICES } from './devices';
-import { KV_CACHE_QUANT_LEVELS, DEFAULT_KV_CACHE_QUANT_ID } from './kvCacheQuants';
+import { INITIAL_STATE, seriesKey, withColorSlots } from './appState';
+import { BW_MAX, BW_MIN, MIN_TPS_MAX, RAM_MAX, RAM_MIN } from './config';
+import { snapContext } from './contextSnaps';
+import { CUSTOM_DEVICE_ID, DEVICES } from './devices';
+import { KV_CACHE_QUANT_LEVELS, isAutoKvQuantId } from './kvCacheQuants';
 import { models } from './loadModels';
-import { QUANT_LEVELS } from './quants';
+import { QUANT_LEVELS, isAutoQuantId } from './quants';
 
 export function serialize(state: AppState): URLSearchParams {
   const p = new URLSearchParams();
@@ -15,18 +17,16 @@ export function serialize(state: AppState): URLSearchParams {
   // Charts loses the calculator profile back to defaults; that's acceptable
   // since the user is on a view that doesn't show those values anyway.
   if (state.view === 'calculator') {
-    // Profile — always written so calculator bookmarks are self-contained and
-    // survive default changes.
-    const selectedDevice = DEVICES.find((d) => d.id === state.profile.deviceId);
-    const deviceHasFixedMemory = selectedDevice?.memoryGB !== undefined;
-    if (!deviceHasFixedMemory) p.set('ram', String(state.profile.ramGB));
+    // Profile — always written so calculator bookmarks are self-contained and survive
+    // default changes. ram is kept even on fixed-VRAM devices: it's the value the RAM
+    // input returns to when the user switches back to a Mac / system RAM, and Back or a
+    // reload rebuilds state from the URL.
+    p.set('ram', String(state.profile.ramGB));
     p.set('ctx', String(state.profile.contextLen));
     p.set('quant', state.profile.quantId);
-    if (state.profile.kvCacheQuantId !== DEFAULT_KV_CACHE_QUANT_ID) {
-      p.set('kvq', state.profile.kvCacheQuantId);
-    }
+    p.set('kvq', state.profile.kvCacheQuantId);
     p.set('device', state.profile.deviceId);
-    if (state.profile.deviceId === 'custom') {
+    if (state.profile.deviceId === CUSTOM_DEVICE_ID) {
       p.set('bw', String(state.profile.customBandwidthGBps));
     }
 
@@ -67,31 +67,53 @@ export function deserialize(params: URLSearchParams): Partial<AppState> {
   const result: Partial<AppState> = {};
 
   const profile: Partial<Profile> = {};
+  // Clamp/snap to what the controls can show, so the math never runs on a value the UI
+  // displays differently (ctx=5000 used to compute at 5000 while the select showed 512).
+  const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
   const ram = Number(params.get('ram'));
-  if (Number.isFinite(ram) && ram > 0) profile.ramGB = ram;
+  if (Number.isFinite(ram) && ram > 0) profile.ramGB = clamp(Math.round(ram), RAM_MIN, RAM_MAX);
   const ctx = Number(params.get('ctx'));
-  if (Number.isFinite(ctx) && ctx > 0) profile.contextLen = ctx;
+  if (Number.isFinite(ctx) && ctx > 0) profile.contextLen = snapContext(ctx);
+  // Unknown ids (typos, ids from a newer/older build) are dropped so the control and the
+  // recommender can't disagree: an unknown lock used to hide most models while the
+  // picker showed the default quant.
   const quant = params.get('quant');
-  if (quant) profile.quantId = quant;
+  if (quant && (isAutoQuantId(quant) || QUANT_LEVELS.some((q) => q.id === quant))) {
+    profile.quantId = quant;
+  }
   const kvq = params.get('kvq');
-  if (kvq) profile.kvCacheQuantId = kvq;
+  if (kvq && (isAutoKvQuantId(kvq) || KV_CACHE_QUANT_LEVELS.some((q) => q.id === kvq))) {
+    profile.kvCacheQuantId = kvq;
+  }
   const device = params.get('device');
-  if (device) profile.deviceId = device;
+  if (device && (device === CUSTOM_DEVICE_ID || DEVICES.some((d) => d.id === device))) {
+    profile.deviceId = device;
+  }
   const bw = Number(params.get('bw'));
-  if (Number.isFinite(bw) && bw > 0) profile.customBandwidthGBps = bw;
+  if (Number.isFinite(bw) && bw > 0) {
+    profile.customBandwidthGBps = clamp(Math.round(bw), BW_MIN, BW_MAX);
+  }
   if (Object.keys(profile).length > 0) {
     result.profile = { ...INITIAL_STATE.profile, ...profile };
   }
 
   const recommend: Partial<RecommendState> = {};
   const rawMinTps = params.get('minTps');
-  if (rawMinTps !== null) {
+  if (rawMinTps !== null && rawMinTps.trim() !== '') {
     const minTps = Number(rawMinTps);
-    if (Number.isFinite(minTps) && minTps >= 0) recommend.minTps = minTps;
+    if (Number.isFinite(minTps) && minTps >= 0) {
+      recommend.minTps = clamp(Math.round(minTps), 0, MIN_TPS_MAX);
+    }
   }
   // Accept both 'excl' (current) and 'rexcl' (legacy from old recommend-mode param)
   const excl = params.get('excl') ?? params.get('rexcl');
-  if (excl) recommend.excludedDevs = excl.split(',').filter(Boolean);
+  // Unknown developers (renamed, or a typo) would switch the pill filter out of its
+  // "All" state while excluding nothing, so keep only developers that exist.
+  if (excl) {
+    const known = new Set(models.map((m) => m.developer));
+    const devs = excl.split(',').filter((d) => known.has(d));
+    if (devs.length > 0) recommend.excludedDevs = devs;
+  }
   if (Object.keys(recommend).length > 0) {
     result.recommend = { ...INITIAL_STATE.recommend, ...recommend };
   }
@@ -99,6 +121,7 @@ export function deserialize(params: URLSearchParams): Partial<AppState> {
   const charts = params.get('charts');
   if (charts) {
     const series: Series[] = [];
+    const seen = new Set<string>();
     for (const tup of charts.split(',')) {
       const parts = tup.split(':');
       if (parts.length !== 4) continue;
@@ -109,9 +132,14 @@ export function deserialize(params: URLSearchParams): Partial<AppState> {
       if (!DEVICES.find((d) => d.id === gpuId)) continue;
       if (!QUANT_LEVELS.find((q) => q.id === weightQuantId)) continue;
       if (!KV_CACHE_QUANT_LEVELS.find((q) => q.id === kvQuantId)) continue;
-      series.push({ modelId, gpuId, weightQuantId, kvQuantId });
+      const s = { modelId, gpuId, weightQuantId, kvQuantId };
+      // ADD_SERIES dedupes; a hand-edited URL must not sneak a duplicate past it.
+      if (seen.has(seriesKey(s))) continue;
+      seen.add(seriesKey(s));
+      series.push(s);
     }
-    if (series.length > 0) result.series = series;
+    // Capped to the palette size, with colour slots in URL order.
+    if (series.length > 0) result.series = withColorSlots(series);
   }
 
   const rawView = params.get('view');
@@ -135,8 +163,18 @@ export function writeUrlParams(
   const params = serialize(state);
   const search = params.toString();
   const desired = search ? `?${search}` : '';
-  if (window.location.search === desired) return;
-  const newUrl = `${window.location.pathname}${desired}${window.location.hash}`;
+  if (
+    window.location.search === desired &&
+    !['#charts', '#methodology'].includes(window.location.hash)
+  ) {
+    return;
+  }
+  // The legacy #charts / #methodology hashes were migrated to ?view= on load; keeping them
+  // would send a reload back to that view after the user navigated away.
+  const hash = ['#charts', '#methodology'].includes(window.location.hash)
+    ? ''
+    : window.location.hash;
+  const newUrl = `${window.location.pathname}${desired}${hash}`;
   // 'push' creates a history entry so the browser back button can return to
   // the previous URL — used when navigating between views. 'replace' (the
   // default) is right for noisy continuous changes like slider drags.

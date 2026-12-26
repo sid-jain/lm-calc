@@ -1,5 +1,6 @@
 import { formatContext } from '../lib/contextSnaps';
 import { fmtBytes, fmtGB, fmtTpsRange } from '../lib/format';
+import { DECODE_EFFICIENCY_HIGH, DECODE_EFFICIENCY_LOW } from '../lib/memory';
 import type { KvCacheQuant, MemoryEstimate, Model, QuantLevel, SpeedEstimate } from '../lib/types';
 
 interface Props {
@@ -83,7 +84,13 @@ export function ModelDetails({
           Attn:{' '}
           <span className="text-slate-700 dark:text-slate-300">{model.arch.attentionType}</span>
           {model.arch.attentionType === 'mixed' &&
-            ` (${(model.arch.fullAttentionRatio ?? 0) * 100}% full, sw=${model.arch.slidingWindowSize})`}
+            ` (${Math.round((model.arch.fullAttentionRatio ?? 0) * 100)}% full, sw=${model.arch.slidingWindowSize})`}
+          {model.arch.attentionType === 'compressed' &&
+            model.arch.compressRatios &&
+            ` (${summarizeRatios(model.arch.compressRatios)}, window ${model.arch.slidingWindowSize})`}
+          {model.arch.attentionType !== 'mixed' &&
+            model.arch.fullAttentionRatio !== null &&
+            ` (${Math.round(model.arch.fullAttentionRatio * 100)}% of layers cache KV)`}
         </div>
         <div>
           Max ctx:{' '}
@@ -95,7 +102,7 @@ export function ModelDetails({
       <div className="mt-3 text-xs text-slate-500 dark:text-slate-400">
         Quant: {quant.name} ({quant.bytesPerParam.toFixed(4)} bytes/param) · KV at {kvQuant.name} (
         {kvQuant.bytesPerElement.toFixed(4)} bytes/elem) · decode is bandwidth-bound, range applies
-        a 0.50–0.85× efficiency factor
+        a {DECODE_EFFICIENCY_LOW.toFixed(2)}–{DECODE_EFFICIENCY_HIGH.toFixed(2)}× efficiency factor
       </div>
       {ctxClamped && (
         <div className="mt-2 text-xs text-amber-700 dark:text-amber-400">
@@ -115,4 +122,14 @@ export function ModelDetails({
       </div>
     </div>
   );
+}
+
+// "21×4:1, 20×128:1, 3 window-only" — layer counts per KV compression ratio.
+function summarizeRatios(ratios: number[]): string {
+  const counts = new Map<number, number>();
+  for (const r of ratios) counts.set(r, (counts.get(r) ?? 0) + 1);
+  return [...counts.entries()]
+    .sort(([a], [b]) => (a === 0 ? 1 : b === 0 ? -1 : a - b))
+    .map(([r, n]) => (r === 0 ? `${n} window-only` : `${n}×${r}:1`))
+    .join(', ');
 }

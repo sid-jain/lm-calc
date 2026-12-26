@@ -13,7 +13,7 @@ import { Methodology } from './components/Methodology';
 import { Recommender } from './components/Recommender';
 import { INITIAL_STATE, reducer } from './lib/appState';
 import { DEFAULT_DEVICE_ID, DEFAULT_QUANT_ID } from './lib/config';
-import { DEVICES, CUSTOM_DEVICE_ID } from './lib/devices';
+import { DEVICES, CUSTOM_DEVICE_ID, usableMemoryGB } from './lib/devices';
 import {
   AUTO_KV_QUANT,
   DEFAULT_KV_CACHE_QUANT,
@@ -29,8 +29,8 @@ function init(state: typeof INITIAL_STATE) {
   const params = readUrlParams();
   const partial = deserialize(params);
   // One-time migration: a pre-#view bookmark with #methodology or #charts in
-  // the URL hash still lands on the right view. Once the user navigates,
-  // urlSync writes ?view=… and the hash drops off naturally.
+  // the URL hash still lands on the right view; writeUrlParams then replaces the
+  // hash with ?view=….
   if (!partial.view && typeof window !== 'undefined') {
     if (window.location.hash === '#methodology') partial.view = 'methodology';
     else if (window.location.hash === '#charts') partial.view = 'charts';
@@ -69,7 +69,9 @@ export function App(): JSX.Element {
       : (DEVICES.find((d) => d.id === profile.deviceId) ??
         DEVICES.find((d) => d.id === DEFAULT_DEVICE_ID)!);
   const bandwidthGBps = device.bandwidthGBps;
-  const effectiveRamGB = device.memoryGB ?? profile.ramGB;
+  // Decimal GB the estimates are compared against: fixed VRAM (sold as GiB), or the
+  // user's RAM, capped to the GPU-wirable share on Apple Silicon.
+  const effectiveRamGB = usableMemoryGB(device, profile.ramGB);
 
   // Track the last-written view so the URL writer can choose pushState (when
   // the view changes — adds a history entry, browser back works) vs.
@@ -86,13 +88,15 @@ export function App(): JSX.Element {
   }, [state]);
 
   // Browser back/forward: re-hydrate state from the URL whenever the user
-  // navigates through the history stack. The HYDRATE action does a deep
-  // merge against INITIAL_STATE, so anything not in the URL falls back to
-  // defaults — matches first-load behavior.
+  // navigates through the history stack. A calculator URL is merged against
+  // INITIAL_STATE (matching first load); a Charts/Methodology URL keeps the
+  // in-session calculator settings.
   useEffect(() => {
     const onPop = () => {
       const partial = deserialize(readUrlParams());
-      dispatch({ type: 'HYDRATE', partial });
+      // Charts / Methodology URLs omit calculator params; don't reset them on Back.
+      const keepCalculator = partial.view !== undefined && partial.view !== 'calculator';
+      dispatch({ type: 'HYDRATE', partial, keepCalculator });
       lastViewRef.current = partial.view ?? 'calculator';
     };
     window.addEventListener('popstate', onPop);
@@ -101,7 +105,7 @@ export function App(): JSX.Element {
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-6">
-      <header className="mb-6 flex items-center justify-between">
+      <header className="mb-6 flex flex-wrap items-center justify-between gap-y-2">
         <div className="flex items-baseline gap-2">
           <h1 className="text-xl font-bold tracking-tight">LM Calc</h1>
           <span
@@ -111,9 +115,10 @@ export function App(): JSX.Element {
             v{__APP_VERSION__}
           </span>
         </div>
-        <nav className="flex items-center gap-4 text-sm text-slate-600 dark:text-slate-400">
+        <nav className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-slate-600 dark:text-slate-400">
           <button
             type="button"
+            aria-pressed={showCharts}
             onClick={() =>
               dispatch({ type: 'SET_VIEW', view: showCharts ? 'calculator' : 'charts' })
             }
@@ -127,6 +132,7 @@ export function App(): JSX.Element {
           </button>
           <button
             type="button"
+            aria-pressed={showMethodology}
             onClick={() =>
               dispatch({ type: 'SET_VIEW', view: showMethodology ? 'calculator' : 'methodology' })
             }
@@ -187,14 +193,15 @@ export function App(): JSX.Element {
       ) : (
         <>
           <p className="mb-6 text-sm text-slate-600 dark:text-slate-400">
-            Set your hardware constraints and get a ranked list of open-weight LLMs — each shown at
-            the highest-quality quant that fits your RAM and meets your speed floor. Models that
-            don't fit are listed below with the reason.
+            Set your hardware constraints and get the open-weight LLMs that fit, biggest first —
+            each shown at the highest-quality quant that fits your memory and meets your speed
+            floor. Models that don't fit are listed below with the reason.
           </p>
 
           <main>
             <Controls
               ramGB={profile.ramGB}
+              usableGB={effectiveRamGB}
               contextLen={profile.contextLen}
               quant={isAutoQuant ? AUTO_QUANT : resolvedQuant}
               kvQuant={resolvedKvQuant}
@@ -224,7 +231,7 @@ export function App(): JSX.Element {
                 ramGB={effectiveRamGB}
                 contextLen={profile.contextLen}
                 bandwidthGBps={bandwidthGBps}
-                lockQuantId={isAutoQuant ? null : profile.quantId}
+                lockQuantId={isAutoQuant ? null : resolvedQuant.id}
                 kvCacheQuantId={profile.kvCacheQuantId}
                 minTps={recommend.minTps}
                 excludedDevs={recommend.excludedDevs}

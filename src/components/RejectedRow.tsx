@@ -1,5 +1,5 @@
 import { FIT_STYLES } from '../lib/fitStyle';
-import { resolveKvCacheQuant } from '../lib/kvCacheQuants';
+import { KV_CACHE_QUANT_LEVELS, isAutoKvQuantId, resolveKvCacheQuant } from '../lib/kvCacheQuants';
 import { decodeTokensPerSecond, estimateMemory } from '../lib/memory';
 import { QUANT_LEVELS } from '../lib/quants';
 import type { RejectedRecommendation, RejectionReason } from '../lib/recommender';
@@ -35,7 +35,11 @@ export function RejectedRow({
   // probed for hardware feasibility). Calculations clamp context to the model's max.
   const detailQuant =
     QUANT_LEVELS.find((q) => q.id === lockQuantId) ?? QUANT_LEVELS[QUANT_LEVELS.length - 1];
-  const kvQuant = resolveKvCacheQuant(kvCacheQuantId);
+  // With KV on auto the recommender probed the cheapest KV quant; show that, so the
+  // panel's total matches the "Needs ≥X GB" label.
+  const kvQuant = isAutoKvQuantId(kvCacheQuantId)
+    ? KV_CACHE_QUANT_LEVELS[KV_CACHE_QUANT_LEVELS.length - 1]
+    : resolveKvCacheQuant(kvCacheQuantId);
   const effectiveContext = Math.min(contextLen, model.arch.maxContext);
   const estimate = estimateMemory(model, detailQuant, effectiveContext, kvQuant);
   const speed = decodeTokensPerSecond(model, detailQuant, effectiveContext, bandwidthGBps, kvQuant);
