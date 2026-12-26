@@ -1,8 +1,6 @@
-import { formatContext } from '../lib/contextSnaps';
 import { FIT_STYLES, fitStatus } from '../lib/fitStyle';
 import { fmtGB, fmtTpsRange } from '../lib/format';
-import { decodeTokensPerSecond, largestFittingQuant } from '../lib/memory';
-import { QUANT_LEVELS } from '../lib/quants';
+import { decodeTokensPerSecond } from '../lib/memory';
 import { SPEED_STYLES, speedTier } from '../lib/speedTier';
 import type { KvCacheQuant, MemoryEstimate, Model, QuantLevel } from '../lib/types';
 import { RowShell } from './RowShell';
@@ -35,11 +33,6 @@ export function ModelRow({
   const speed = decodeTokensPerSecond(model, quant, contextLen, bandwidthGBps, kvQuant);
   const speedMid = (speed.lowTps + speed.highTps) / 2;
   const spd = SPEED_STYLES[speedTier(speedMid)];
-  const ctxClamped = contextLen > model.arch.maxContext;
-  const fallbackQuant =
-    status === 'over'
-      ? largestFittingQuant(model, contextLen, ramGB, quant, QUANT_LEVELS, kvQuant)
-      : null;
 
   return (
     <RowShell
@@ -62,14 +55,6 @@ export function ModelRow({
               className="shrink-0 rounded border border-slate-300 bg-slate-50 px-1 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-600 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-300"
             >
               KV {kvQuantLabel}
-            </span>
-          )}
-          {ctxClamped && (
-            <span
-              title={`Requested context (${formatContext(contextLen)}) exceeds this model's max - clamped to ${formatContext(model.arch.maxContext)} for the KV calculation.`}
-              className="shrink-0 rounded border border-amber-300 bg-amber-50 px-1 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-700 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-300"
-            >
-              ctx {formatContext(model.arch.maxContext)}
             </span>
           )}
         </>
@@ -101,14 +86,6 @@ export function ModelRow({
             </span>
             <span className="sr-only">{spd.label}</span>
           </div>
-          {fallbackQuant && (
-            <div
-              className="text-xs text-slate-500 dark:text-slate-400"
-              title={`At ${quant.name} this model needs more than ${ramGB} GB. ${fallbackQuant.name} (${fallbackQuant.bytesPerParam} bytes/param) brings it under the limit.`}
-            >
-              Fits at {fallbackQuant.name}
-            </div>
-          )}
         </>
       }
     />

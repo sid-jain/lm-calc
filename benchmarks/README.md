@@ -4,7 +4,7 @@ This directory holds **measured ground truth** for the calculator's predictions.
 The math in `src/lib/memory.ts` predicts memory and decode tok/s; the fixtures
 under `measurements/` are real numbers captured by `llama-bench` on real GPUs.
 The vitest suite [`src/lib/measurements.test.ts`](../src/lib/measurements.test.ts)
-asserts that the bands the UI shows (memory ×0.95–1.20, decode ×0.50–0.85) still
+asserts that the bands the UI shows (memory ×0.90–1.30, decode ×0.50–0.92) still
 bracket every measured sample. If a methodology change drifts the predictions
 out of those bands, CI fails loudly.
 

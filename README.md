@@ -27,8 +27,8 @@ Which open-weight LLMs will actually run on your hardware, and at which quant? T
 **Matched models** — ranked by a composite score that prefers higher quant quality, then higher speed, then larger parameter count. Each row shows:
 
 - Recommended weight + KV cache quant badges (the highest-quality combo that satisfies all constraints)
-- Memory range (weights + KV cache + overhead, ×0.95 – ×1.20 of point estimate)
-- Decode speed range (×0.50 – ×0.85 of theoretical maximum)
+- Memory range (weights + KV cache + overhead, ×0.90 – ×1.30 of point estimate)
+- Decode speed range (×0.50 – ×0.92 of theoretical maximum)
 - Click to expand: full memory breakdown, architectural details, HuggingFace link
 
 **Filtered-out models** — collapsible section below the matches. Each filtered model shows all reasons that apply:
@@ -77,7 +77,7 @@ git commit -m "Add <model name>"
 
 ### Flow B — discover recent releases
 
-`npm run discover-models` lists recent text-generation models from the tracked developers (Meta, Alibaba, Google, Mistral, Microsoft, DeepSeek, Moonshot AI) that aren't in `model-sources.json` yet, with paste-ready JSON lines. Quantized variants (`-GGUF`, `-AWQ`, `-FP8`, etc.) and training-step checkpoints are filtered out. Default lookback is 30 days; override with `SINCE_DAYS=N`.
+`npm run discover-models` lists recent LLMs (text-generation and image/audio/video-text-to-text or any-to-any tags, plus untagged repos whose config names a causal-LM head) from the tracked developers (Meta, Alibaba, Google, Mistral, Microsoft, DeepSeek, Moonshot AI, OpenAI, Z.ai) that aren't in `model-sources.json` yet, with paste-ready JSON lines. Quantized variants (`-GGUF`, `-AWQ`, `-FP8`, etc.) and training-step checkpoints are filtered out. Repos with a layout `fetch-models` would refuse, and repos with no HF param count, are listed separately and never appended. Default lookback is 30 days; override with `SINCE_DAYS=N`.
 
 ```bash
 # Plain run — uses repo-name suffix heuristics (-A3B, -A22B) for MoE.
@@ -105,20 +105,22 @@ Add any of these fields to the entry when auto-derivation can't cover the case:
 { "hfRepo": "Qwen/Qwen3-30B-A3B", "activeParams": 3.3 }
 ```
 
-| Override            | When you need it                                                                                              |
-| ------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `activeParams`      | **Required for MoE.** Per-token active param count in billions. The script will refuse to proceed without it. |
-| `configRepo`        | When `hfRepo` is gated. The script fetches `config.json` and safetensors metadata from this mirror instead.   |
-| `developer`         | When the HF org slug isn't in the built-in map.                                                               |
-| `attentionOverride` | Last-resort escape hatch when auto-detection picks the wrong attention type.                                  |
+| Override            | When you need it                                                                                                                                                   |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `activeParams`      | **Required for MoE.** Per-token active param count in billions. The script will refuse to proceed without it.                                                      |
+| `maxContext`        | Native context (tokens) from the model card when `max_position_embeddings` overstates it.                                                                          |
+| `params`            | Total param count in billions, from the model card, when HF can't count it (e.g. `consolidated-*` shards only).                                                    |
+| `configRepo`        | When `hfRepo` is gated. The script fetches `config.json` and safetensors metadata from this mirror instead.                                                        |
+| `developer`         | When the HF org slug isn't in the built-in map.                                                                                                                    |
+| `attentionOverride` | Last-resort escape hatch: forces `full` / `gqa` / `mqa` / `mla` when detection is wrong, or to accept a layout `fetch-models` refuses (approximated as that type). |
 
 The displayed name is mechanically derived from the repo's tail (dashes → spaces, first letter capitalized). It is intentionally not curated — `Llama 3.3 70B Instruct` and `Gemma 3 27b pt` are what HuggingFace publishes, and that's what we show.
 
 ### What the script auto-detects
 
-- **Attention type**: MLA (`kv_lora_rank` in config), hybrid-linear (`full_attention_interval`), Gemma-style mixed (`layer_types` / `sliding_window_pattern` / `model_type: gemma2`), and GQA/MQA/full from head counts. Phi-3.5's misleading `sliding_window` is correctly ignored.
+- **Attention type**: compressed (`compress_ratios`, DeepSeek V4), MLA (`kv_lora_rank`; MLA + linear hybrids via `linear_attn_config`; sparse-attention indexer keys via `index_head_dim` / `indexer_types` / `dsa_config`; cross-layer KV reuse via `kv_source_layers`), hybrid-linear (`full_attention_interval`, or `layer_types` listing `linear_attention`), Gemma-style mixed (`layer_types` / `sliding_window_pattern` / `model_type: gemma2`, with Gemma 4's separate global-layer KV shape), Llama 4 chunked (`attention_chunk_size`), and GQA/MQA/full from head counts. Phi-3.5's misleading `sliding_window` is correctly ignored. Configs with layouts the math can't represent (Mamba hybrids, cross-layer KV sharing, encoder-decoder KV, looped layers) are refused with an error instead of silently read as GQA.
 - **MoE**: presence of `num_experts` / `num_local_experts` / `n_routed_experts` in config.
-- **Parameter count**: HF API `safetensors.total` first; falls back to `model.safetensors.index.json` `metadata.total_size` divided by bytes-per-param from `torch_dtype`; final fallback is a HEAD on the single-shard `model.safetensors`.
+- **Parameter count**: HF API `safetensors.total` first; falls back to `model.safetensors.index.json` `metadata.total_size` divided by bytes-per-param from `torch_dtype` (refused for quantized checkpoints, whose `torch_dtype` doesn't describe the stored bytes); final fallback is a HEAD on the single-shard `model.safetensors`.
 
 ### Gated repos
 

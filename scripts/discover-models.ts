@@ -10,6 +10,13 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setDefaultResultOrder } from 'node:dns';
+import {
+  compressedLayout,
+  detectAttention,
+  flattenConfig,
+  isQuantizedCheckpoint,
+  unmodeledAttentionKeys,
+} from './lib/hfArch';
 
 setDefaultResultOrder('ipv4first');
 
@@ -24,12 +31,14 @@ const DEVELOPERS = [
   { owner: 'microsoft', label: 'Microsoft' },
   { owner: 'deepseek-ai', label: 'DeepSeek' },
   { owner: 'moonshotai', label: 'Moonshot AI' },
+  { owner: 'openai', label: 'OpenAI' },
+  { owner: 'zai-org', label: 'Z.ai' },
 ];
 
-// Quantized / re-packaged variants and training-step checkpoints — not separate "models"
-// for our purposes. The trailing `-\d{4,}` rule catches step counters like
-// "Dayhoff-170M-UR90-HL-48000" but also date codes like "Mistral-Small-...-2501";
-// the latter are usually already in our list anyway, and easy to add manually if not.
+// Quantized / re-packaged variants, speculative-decoding drafts and training-step
+// checkpoints — not separate "models" for our purposes. The trailing `-\d{5,}$` rule
+// catches step counters like "Dayhoff-170M-UR90-HL-48000" while keeping 4-digit date
+// codes ("Mistral-Small-4-119B-2603", "DeepSeek-V4-Flash-0731"), which are real releases.
 const SKIP_PATTERNS = [
   /-gguf\b/i,
   /-gptq\b/i,
@@ -42,7 +51,14 @@ const SKIP_PATTERNS = [
   /-mlx\b/i,
   /-nvfp4\b/i,
   /-mxfp4\b/i,
-  /-\d{4,}$/,
+  /-bf16$/i,
+  /-onnx\b/i,
+  /-eagle\b/i,
+  /-dspark\b/i,
+  /\/(eagle\d*|dflash|dspark)_/i, // draft heads named like eagle3_qwen3_8b_ttt7
+  /-qat-/i,
+  /-assistant$/i,
+  /-\d{5,}$/,
 ];
 
 const PER_DEV_LIMIT = 40;
@@ -146,48 +162,66 @@ async function deriveActiveParams(
 }
 
 // Pipeline tags whose decode math fits this calculator: decoder-only LLMs that emit text,
-// optionally accepting other modalities as input. We deliberately skip `any-to-any` (omni
-// models with non-text output paths) and `text2text-generation` (encoder-decoder, different
-// math) — adding them would mean reporting a "tok/s" number that doesn't apply.
-const PIPELINE_TAGS = [
+// optionally accepting other modalities as input. `any-to-any` is included because HF puts
+// text-output multimodal models there too (Gemma 4 12B / E4B); omni models with audio or
+// image output are for the human to drop. Untagged repos are kept when config.json has an LM head (LM_ARCH): Mistral ships
+// many releases with no pipeline_tag. `text2text-generation` (encoder-decoder) stays out.
+const PIPELINE_TAGS = new Set([
   'text-generation',
   'image-text-to-text',
   'audio-text-to-text',
   'video-text-to-text',
-];
+  'any-to-any',
+]);
+const LIST_LIMIT = 100;
 
+// One unfiltered listing, filtered here: a per-tag query can never return untagged repos.
 async function listRecent(owner: string): Promise<HfModel[]> {
-  const results = await Promise.all(
-    PIPELINE_TAGS.map((tag) => {
-      const url = `https://huggingface.co/api/models?author=${encodeURIComponent(owner)}&pipeline_tag=${tag}&sort=createdAt&direction=-1&limit=${PER_DEV_LIMIT}`;
-      return fetchJson<HfModel[]>(url);
-    }),
-  );
-  const seen = new Map<string, HfModel>();
-  for (const items of results) {
-    if (!items) continue;
-    for (const m of items) if (!seen.has(m.id)) seen.set(m.id, m);
-  }
-  return Array.from(seen.values()).sort((a, b) =>
-    (b.createdAt ?? '').localeCompare(a.createdAt ?? ''),
+  const url = `https://huggingface.co/api/models?author=${encodeURIComponent(owner)}&sort=createdAt&direction=-1&limit=${LIST_LIMIT}`;
+  const items = (await fetchJson<HfModel[]>(url)) ?? [];
+  return (
+    items
+      .filter((m) => !m.pipeline_tag || PIPELINE_TAGS.has(m.pipeline_tag))
+      // Skip variants before capping, so a burst of quant uploads can't push real releases
+      // past PER_DEV_LIMIT.
+      .filter((m) => !shouldSkip(m.id))
+      .slice(0, PER_DEV_LIMIT)
   );
 }
 
-async function detectMoEAndParams(
-  repo: string,
-): Promise<{ moe: boolean | null; paramsB: number | null }> {
+// Untagged repos only count as LLMs when config.json names a causal-LM / conditional-
+// generation head; that drops untagged research repos (robotics, 3D, depth models).
+const LM_ARCH = /(ForCausalLM|ForConditionalGeneration)$/;
+
+async function detectMoEAndParams(repo: string): Promise<{
+  moe: boolean | null;
+  paramsB: number | null;
+  isLm: boolean;
+  hasConfig: boolean;
+  refused: string[];
+}> {
   // config.json tells us MoE, also gives us torch_dtype to convert bytes → params if we
   // need to use the safetensors index fallback.
   const cfgRaw = await fetchJson<Record<string, unknown>>(
     `https://huggingface.co/${repo}/raw/main/config.json`,
   );
-  const cfg =
-    (cfgRaw?.text_config && typeof cfgRaw.text_config === 'object'
-      ? (cfgRaw.text_config as Record<string, unknown>)
-      : cfgRaw) ?? {};
+  const cfg = flattenConfig(cfgRaw ?? {});
   const moe = cfgRaw
     ? Boolean(cfg.num_experts || cfg.num_local_experts || cfg.n_routed_experts)
     : null;
+  const archs = Array.isArray(cfgRaw?.architectures) ? (cfgRaw.architectures as string[]) : [];
+  const isLm = archs.some((a) => LM_ARCH.test(a));
+  // The layout checks fetch-models applies, so --write doesn't append a repo it would
+  // refuse on attention layout. (Missing fields and overrides are still checked there.)
+  const refused = cfgRaw ? unmodeledAttentionKeys(cfg) : [];
+  if (cfgRaw && refused.length === 0) {
+    try {
+      detectAttention(undefined, cfg.num_attention_heads ?? 1, cfg.num_key_value_heads ?? 1, cfg);
+      if (cfg.compress_ratios) compressedLayout(cfg);
+    } catch (e) {
+      refused.push((e as Error).message);
+    }
+  }
 
   // Try API safetensors first (matches fetch-models.ts logic).
   const api = await fetchJson<HfApiResponse>(`https://huggingface.co/api/models/${repo}`);
@@ -199,7 +233,9 @@ async function detectMoEAndParams(
         ? Object.values(api.safetensors.parameters).reduce((a, b) => a + b, 0)
         : null);
   }
-  if (!totalParams) {
+  // Quantized checkpoints still declare bfloat16, so bytes / 2 would halve them; leave the
+  // count to a human (fetch-models refuses the same case).
+  if (!totalParams && !isQuantizedCheckpoint(cfg)) {
     // Fall back to the safetensors index — divide bytes by 2 (assume bf16/fp16, the modern
     // default; this is a discovery preview, not the source of truth).
     const idx = await fetchJson<{ metadata?: { total_size?: number } }>(
@@ -207,7 +243,13 @@ async function detectMoEAndParams(
     );
     if (idx?.metadata?.total_size) totalParams = idx.metadata.total_size / 2;
   }
-  return { moe, paramsB: totalParams ? totalParams / 1e9 : null };
+  return {
+    moe,
+    paramsB: totalParams ? totalParams / 1e9 : null,
+    isLm,
+    hasConfig: cfgRaw !== null,
+    refused,
+  };
 }
 
 function shouldSkip(repo: string): boolean {
@@ -254,6 +296,8 @@ async function main() {
   }
 
   let totalCandidates = 0;
+  const noParamCount: string[] = [];
+  const refusedLayouts: string[] = [];
   let moeUnresolvedCount = 0;
   const toAppend: string[] = [];
   for (const dev of DEVELOPERS) {
@@ -273,9 +317,24 @@ async function main() {
       if (seen.has(m.id.toLowerCase())) continue;
       if (shouldSkip(m.id)) continue;
       if (m.createdAt && new Date(m.createdAt) < SINCE_CUTOFF) continue;
-      const { moe, paramsB } = await detectMoEAndParams(m.id);
-      // No safetensors → not a usable entry for the calculator.
-      if (paramsB === null) continue;
+      const { moe, paramsB, isLm, hasConfig, refused } = await detectMoEAndParams(m.id);
+      // Untagged with no config.json (consolidated-only Mistral releases): can't tell, so
+      // list it for a human rather than drop it.
+      if (!m.pipeline_tag && !hasConfig) {
+        noParamCount.push(`${m.id} (${m.createdAt?.slice(0, 10) ?? '?'}, no config.json)`);
+        continue;
+      }
+      if (!m.pipeline_tag && !isLm) continue;
+      if (refused.length > 0) {
+        refusedLayouts.push(`${m.id}: ${refused.join(', ')}`);
+        continue;
+      }
+      // No param count (consolidated-* shards only, or no config.json): list it so a human
+      // can add it with a "params" override from the model card, rather than drop it.
+      if (paramsB === null) {
+        noParamCount.push(`${m.id} (${m.createdAt?.slice(0, 10) ?? '?'})`);
+        continue;
+      }
       const derived = moe ? await deriveActiveParams(m.id, paramsB) : null;
       candidates.push({
         repo: m.id,
@@ -306,6 +365,20 @@ async function main() {
       console.log(entryLine(c.repo, c.moe, c.activeParams));
       if (writeMode) toAppend.push(entryLine(c.repo, c.moe, c.activeParams));
     }
+  }
+
+  if (noParamCount.length > 0) {
+    console.log(
+      `\n=== No HF param count (check config.json; add with a "params" override if it fits) ===`,
+    );
+    for (const line of noParamCount) console.log(`  ${line}`);
+  }
+
+  if (refusedLayouts.length > 0) {
+    console.log(
+      `\n=== Layouts the KV math can't represent (fetch-models would refuse; not appended) ===`,
+    );
+    for (const line of refusedLayouts) console.log(`  ${line}`);
   }
 
   if (totalCandidates === 0) {

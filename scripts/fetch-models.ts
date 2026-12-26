@@ -5,6 +5,19 @@ import { fileURLToPath } from 'node:url';
 import { setDefaultResultOrder } from 'node:dns';
 import { ModelsSchema } from '../src/lib/schema';
 import type { AttentionType, Model } from '../src/lib/types';
+import {
+  checkParamsOverride,
+  checkSourceOverrides,
+  flattenConfig,
+  isQuantizedCheckpoint,
+  compressedLayout,
+  detectAttention,
+  mlaExtras,
+  unmodeledAttentionKeys,
+  fullLayerKvShape,
+  mixedWindow,
+  type HfConfig,
+} from './lib/hfArch';
 
 setDefaultResultOrder('ipv4first');
 
@@ -22,28 +35,13 @@ interface SourceEntry {
   displayName?: string;
   developer?: string;
   activeParams?: number;
+  // Total params in billions, for repos HF can't count (e.g. consolidated-* shards with no
+  // model.safetensors.index.json). Take it from the model card.
+  params?: number;
+  // Native context in tokens when config.json's max_position_embeddings overstates it
+  // (e.g. a RoPE-scaled ceiling the model card doesn't support). Take it from the card.
+  maxContext?: number;
   attentionOverride?: AttentionType;
-}
-
-interface HfConfig {
-  model_type?: string;
-  hidden_size?: number;
-  num_hidden_layers?: number;
-  num_attention_heads?: number;
-  num_key_value_heads?: number;
-  vocab_size?: number;
-  max_position_embeddings?: number;
-  tie_word_embeddings?: boolean;
-  head_dim?: number;
-  sliding_window?: number | null;
-  sliding_window_pattern?: number | null;
-  layer_types?: string[] | null;
-  full_attention_interval?: number | null;
-  kv_lora_rank?: number | null;
-  qk_rope_head_dim?: number | null;
-  num_experts?: number | null;
-  num_local_experts?: number | null;
-  n_routed_experts?: number | null;
 }
 
 interface HfApiResponse {
@@ -63,6 +61,8 @@ const DEVELOPER_BY_OWNER: Record<string, string> = {
   microsoft: 'Microsoft',
   'deepseek-ai': 'DeepSeek',
   moonshotai: 'Moonshot AI',
+  openai: 'OpenAI',
+  'zai-org': 'Z.ai',
 };
 
 function repoTail(hfRepo: string): string {
@@ -105,12 +105,9 @@ async function fetchConfig(repo: string): Promise<HfConfig> {
         : '';
     throw new Error(`Failed to fetch ${url}: ${res.status} ${res.statusText}${hint}`);
   }
-  const raw = (await res.json()) as Record<string, unknown>;
-  // Multimodal models (Gemma 3 4B+, Llama 4, Qwen 3.6) nest the text architecture under text_config.
-  if (raw.text_config && typeof raw.text_config === 'object') {
-    return raw.text_config as HfConfig;
-  }
-  return raw as HfConfig;
+  // Multimodal models (Gemma 3 4B+, Llama 4, Qwen 3.6) nest the text architecture under
+  // text_config; flattenConfig keeps the top-level storage keys alongside it.
+  return flattenConfig((await res.json()) as Record<string, unknown>);
 }
 
 // Bytes-per-param for the dtype labels HF uses in `torch_dtype` / `dtype`.
@@ -123,8 +120,7 @@ const BYTES_PER_DTYPE: Record<string, number> = {
 };
 
 function bytesPerParam(cfg: HfConfig): number {
-  const dtype =
-    (cfg as Record<string, unknown>).torch_dtype ?? (cfg as Record<string, unknown>).dtype;
+  const dtype = cfg.torch_dtype ?? cfg.dtype;
   if (typeof dtype === 'string' && BYTES_PER_DTYPE[dtype]) return BYTES_PER_DTYPE[dtype];
   return 2; // bf16/fp16 is the modern default
 }
@@ -148,6 +144,16 @@ async function fetchParams(repo: string, cfg: HfConfig): Promise<number> {
         ? Object.values(api.safetensors.parameters).reduce((a, b) => a + b, 0)
         : null);
     if (total) return Math.round((total / 1e9) * 1000) / 1000;
+  }
+
+  // The byte-count fallbacks below divide by torch_dtype, but quantized checkpoints (FP8
+  // DeepSeek / GLM / Mistral Large, MXFP4 gpt-oss) still declare bfloat16 and would come
+  // out at half or a quarter of their real size. Make the human supply the count.
+  if (isQuantizedCheckpoint(cfg)) {
+    throw new Error(
+      `${repo}: HF API has no param count and the checkpoint is quantized, so bytes can't ` +
+        `be converted to params. Add a "params" override (billions) from the model card.`,
+    );
   }
 
   // Fallback: read the safetensors shard index for sharded repos. metadata.total_size is
@@ -187,47 +193,6 @@ function detectMoE(cfg: HfConfig): boolean {
   return Boolean(cfg.num_experts || cfg.num_local_experts || cfg.n_routed_experts);
 }
 
-function detectAttention(
-  override: AttentionType | undefined,
-  attnHeads: number,
-  kvHeads: number,
-  cfg: HfConfig,
-): { type: AttentionType; fullAttentionRatio: number | null } {
-  if (override) {
-    return { type: override, fullAttentionRatio: null };
-  }
-  // MLA: compressed-latent KV cache (DeepSeek V3 family, Kimi K2, Moonlight).
-  if (cfg.kv_lora_rank && cfg.qk_rope_head_dim) {
-    return { type: 'mla', fullAttentionRatio: null };
-  }
-  // Hybrid linear+full (Qwen 3.6): every Nth layer is full attention, the rest are
-  // linear-attention variants whose KV cost is constant in context.
-  if (cfg.full_attention_interval && cfg.full_attention_interval > 1) {
-    return { type: 'hybrid-linear', fullAttentionRatio: 1 / cfg.full_attention_interval };
-  }
-  // Gemma-style mixed: alternating sliding-window and full layers.
-  if (cfg.layer_types && Array.isArray(cfg.layer_types)) {
-    const fullCount = cfg.layer_types.filter((t) => t === 'full_attention').length;
-    if (fullCount > 0 && fullCount < cfg.layer_types.length) {
-      return { type: 'mixed', fullAttentionRatio: fullCount / cfg.layer_types.length };
-    }
-  }
-  if (cfg.sliding_window && cfg.sliding_window_pattern && cfg.sliding_window_pattern > 1) {
-    return { type: 'mixed', fullAttentionRatio: 1 / cfg.sliding_window_pattern };
-  }
-  // Older Gemma 2 configs omit sliding_window_pattern but the architecture is fixed:
-  // every other layer is full attention. Use the model_type as a positive signal so we
-  // don't accidentally apply this to Phi-3.5 (which sets sliding_window without using it).
-  if (cfg.sliding_window && cfg.model_type === 'gemma2') {
-    return { type: 'mixed', fullAttentionRatio: 0.5 };
-  }
-  // Phi-3.5 sets `sliding_window` but uses full attention. With no layer pattern and no
-  // gemma model_type, that's the right default — fall through to GQA/full per heads.
-  if (kvHeads === attnHeads) return { type: 'full', fullAttentionRatio: null };
-  if (kvHeads === 1) return { type: 'mqa', fullAttentionRatio: null };
-  return { type: 'gqa', fullAttentionRatio: null };
-}
-
 function requireField<T>(value: T | undefined | null, name: string, repo: string): T {
   if (value === undefined || value === null) {
     throw new Error(`Missing required field "${name}" in config.json for ${repo}`);
@@ -238,30 +203,22 @@ function requireField<T>(value: T | undefined | null, name: string, repo: string
 async function buildModel(src: SourceEntry): Promise<Model> {
   const fetchFrom = src.configRepo ?? src.hfRepo;
   const cfg = await fetchConfig(fetchFrom);
-  const params = await fetchParams(fetchFrom, cfg);
+  checkParamsOverride(src.hfRepo, src.params);
+  const params = src.params ?? (await fetchParams(fetchFrom, cfg));
 
   const hiddenSize = requireField(cfg.hidden_size, 'hidden_size', fetchFrom);
   const layers = requireField(cfg.num_hidden_layers, 'num_hidden_layers', fetchFrom);
   const attnHeads = requireField(cfg.num_attention_heads, 'num_attention_heads', fetchFrom);
   const kvHeads = cfg.num_key_value_heads ?? attnHeads;
   const vocabSize = requireField(cfg.vocab_size, 'vocab_size', fetchFrom);
-  const maxContext = requireField(
-    cfg.max_position_embeddings,
-    'max_position_embeddings',
-    fetchFrom,
-  );
+  const maxContext =
+    src.maxContext ??
+    requireField(cfg.max_position_embeddings, 'max_position_embeddings', fetchFrom);
   const tiedEmbeddings = cfg.tie_word_embeddings ?? false;
   const headDim = cfg.head_dim ?? Math.floor(hiddenSize / attnHeads);
 
   const isMoE = detectMoE(cfg);
-  if (isMoE && (src.activeParams === undefined || src.activeParams <= 0)) {
-    const placeholder =
-      src.activeParams === 0 ? ' (currently set to the discover-models placeholder 0)' : '';
-    throw new Error(
-      `${src.hfRepo}: detected MoE (config has expert count). Set "activeParams"${placeholder} ` +
-        `to the per-token active parameter count from the model card, in billions.`,
-    );
-  }
+  checkSourceOverrides(src, isMoE);
 
   const { type: attentionType, fullAttentionRatio } = detectAttention(
     src.attentionOverride,
@@ -270,9 +227,24 @@ async function buildModel(src: SourceEntry): Promise<Model> {
     cfg,
   );
 
-  // sliding_window appears in many configs, but it's only meaningful for "mixed".
-  // Phi-3.5 sets it without using sliding attention; we ignore it there.
-  const slidingWindowSize = attentionType === 'mixed' ? (cfg.sliding_window ?? null) : null;
+  // Refuse layouts the KV math can't represent, unless a human chose an override.
+  if (!src.attentionOverride) {
+    const unmodeled = unmodeledAttentionKeys(cfg);
+    if (unmodeled.length > 0) {
+      throw new Error(
+        `${src.hfRepo}: config uses ${unmodeled.join(', ')}, which the KV math doesn't model. ` +
+          `Leave the model out, or set "attentionOverride" after checking the approximation.`,
+      );
+    }
+  }
+  const compressed = attentionType === 'compressed' ? compressedLayout(cfg) : null;
+  const slidingWindowSize =
+    attentionType === 'mixed'
+      ? mixedWindow(cfg)
+      : attentionType === 'compressed'
+        ? (cfg.sliding_window ?? null)
+        : null;
+  const fullShape = attentionType === 'mixed' ? fullLayerKvShape(cfg) : null;
 
   return {
     id: deriveId(src.hfRepo),
@@ -296,6 +268,10 @@ async function buildModel(src: SourceEntry): Promise<Model> {
       fullAttentionRatio,
       kvLoraRank: cfg.kv_lora_rank ?? null,
       qkRopeHeadDim: cfg.qk_rope_head_dim ?? null,
+      ...(fullShape?.fullKvHeads ? { fullKvHeads: fullShape.fullKvHeads } : {}),
+      ...(fullShape?.fullHeadDim ? { fullHeadDim: fullShape.fullHeadDim } : {}),
+      ...(compressed ?? {}),
+      ...(attentionType === 'mla' ? mlaExtras(cfg) : {}),
     },
   };
 }
@@ -336,9 +312,8 @@ async function main() {
     process.exit(1);
   }
 
-  // Output preserves the order of entries in model-sources.json. The source file is
-  // grouped by developer with blank-line separators; we don't impose a different sort
-  // here since the UI re-sorts at render time per the user's chosen sort key.
+  // Output preserves the order of entries in model-sources.json (grouped by developer).
+  // Display order is decided by the recommender (compareMatches), not this file.
 
   const parsed = ModelsSchema.safeParse(models);
   if (!parsed.success) {
