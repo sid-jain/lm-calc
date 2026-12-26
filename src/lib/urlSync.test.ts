@@ -100,7 +100,7 @@ describe('urlSync — round-trip', () => {
   test('recommend excludedDevs round-trip', () => {
     const state: AppState = {
       ...INITIAL_STATE,
-      recommend: { minTps: 15, excludedDevs: ['Meta', 'Google'] },
+      recommend: { ...INITIAL_STATE.recommend, minTps: 15, excludedDevs: ['Meta', 'Google'] },
     };
     const result = roundTrip(state);
     expect(result.recommend.minTps).toBe(15);
@@ -250,7 +250,12 @@ describe('urlSync — round-trip', () => {
         deviceId: 'rtx-4070',
         kvCacheQuantId: 'q4_0',
       },
-      recommend: { minTps: 30, excludedDevs: ['Meta'] },
+      recommend: {
+        ...INITIAL_STATE.recommend,
+        minTps: 30,
+        minQuantId: 'q2_k',
+        excludedDevs: ['Meta'],
+      },
     };
     const params = serialize(onCharts);
     // None of the calculator-state params should leak onto the Charts URL.
@@ -260,6 +265,7 @@ describe('urlSync — round-trip', () => {
     expect(params.get('device')).toBeNull();
     expect(params.get('kvq')).toBeNull();
     expect(params.get('minTps')).toBeNull();
+    expect(params.get('minq')).toBeNull();
     expect(params.get('excl')).toBeNull();
     // But the view itself, and the series list (if any), still appear.
     expect(params.get('view')).toBe('charts');
@@ -318,5 +324,22 @@ describe('urlSync — round-trip', () => {
     expect(params.get('ram')).toBeNull();
     expect(params.get('ctx')).toBeNull();
     expect(params.get('view')).toBe('methodology');
+  });
+});
+
+describe('urlSync — quant floor (minq)', () => {
+  test('default floor is omitted; a changed floor round-trips', () => {
+    expect(serialize(INITIAL_STATE).get('minq')).toBeNull();
+    const state: AppState = {
+      ...INITIAL_STATE,
+      recommend: { ...INITIAL_STATE.recommend, minQuantId: 'q3_k_m' },
+    };
+    expect(serialize(state).get('minq')).toBe('q3_k_m');
+    expect(deserialize(serialize(state)).recommend?.minQuantId).toBe('q3_k_m');
+  });
+
+  test('an unknown or empty minq is ignored', () => {
+    expect(deserialize(new URLSearchParams('minq=q1_tiny')).recommend?.minQuantId).toBeUndefined();
+    expect(deserialize(new URLSearchParams('minq=')).recommend?.minQuantId).toBeUndefined();
   });
 });

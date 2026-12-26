@@ -2,6 +2,7 @@ import {
   DEFAULT_BW,
   DEFAULT_CTX,
   DEFAULT_DEVICE_ID,
+  DEFAULT_MIN_QUANT_ID,
   DEFAULT_MIN_TPS,
   DEFAULT_RAM,
   MAX_SERIES,
@@ -20,6 +21,8 @@ export interface Profile {
 
 export interface RecommendState {
   minTps: number;
+  /** Lowest weight quant Auto may pick (ignored while a weight quant is locked). */
+  minQuantId: string;
   excludedDevs: string[];
 }
 
@@ -66,6 +69,7 @@ export type Action =
   | { type: 'SET_DEVICE'; deviceId: string }
   | { type: 'SET_CUSTOM_BANDWIDTH'; bw: number }
   | { type: 'SET_MIN_TPS'; minTps: number }
+  | { type: 'SET_MIN_QUANT'; quantId: string }
   | { type: 'SET_EXCLUDED_DEVS'; devs: string[] }
   | { type: 'ADD_SERIES'; series: Series }
   | { type: 'REMOVE_SERIES'; index: number }
@@ -93,6 +97,7 @@ export const INITIAL_STATE: AppState = {
   },
   recommend: {
     minTps: DEFAULT_MIN_TPS,
+    minQuantId: DEFAULT_MIN_QUANT_ID,
     excludedDevs: [],
   },
   series: [],
@@ -118,6 +123,8 @@ export function reducer(state: AppState, action: Action): AppState {
       return { ...state, profile: { ...state.profile, customBandwidthGBps: action.bw } };
     case 'SET_MIN_TPS':
       return { ...state, recommend: { ...state.recommend, minTps: action.minTps } };
+    case 'SET_MIN_QUANT':
+      return { ...state, recommend: { ...state.recommend, minQuantId: action.quantId } };
     case 'SET_EXCLUDED_DEVS':
       return { ...state, recommend: { ...state.recommend, excludedDevs: action.devs } };
     case 'ADD_SERIES': {

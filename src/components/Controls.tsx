@@ -22,6 +22,8 @@ interface Props {
   device: Device;
   customBandwidthGBps: number;
   minTps: number;
+  minQuantId: string;
+  onMinQuant: (id: string) => void;
   onRamGB: (v: number) => void;
   onContextLen: (v: number) => void;
   onQuant: (q: WeightQuantOption) => void;
@@ -48,6 +50,8 @@ export function Controls({
   device,
   customBandwidthGBps,
   minTps,
+  minQuantId,
+  onMinQuant,
   onRamGB,
   onContextLen,
   onQuant,
@@ -312,6 +316,23 @@ export function Controls({
               ))}
             </select>
             <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">{quant.description}</p>
+            {quant.id === AUTO_QUANT_ID && (
+              <div className="mt-2 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <label htmlFor="min-quant-select">Lowest allowed</label>
+                <select
+                  id="min-quant-select"
+                  value={minQuantId}
+                  onChange={(e) => onMinQuant(e.target.value)}
+                  className="h-9 min-w-0 flex-1 rounded border border-slate-300 bg-white px-1 text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                >
+                  {QUANT_LEVELS.map((q) => (
+                    <option key={q.id} value={q.id}>
+                      {q.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           <div className="rounded-lg border border-slate-200 p-4 dark:border-slate-800">

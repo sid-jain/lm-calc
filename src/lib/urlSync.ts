@@ -34,6 +34,9 @@ export function serialize(state: AppState): URLSearchParams {
     if (state.recommend.minTps !== INITIAL_STATE.recommend.minTps) {
       p.set('minTps', String(state.recommend.minTps));
     }
+    if (state.recommend.minQuantId !== INITIAL_STATE.recommend.minQuantId) {
+      p.set('minq', state.recommend.minQuantId);
+    }
     if (state.recommend.excludedDevs.length > 0) {
       p.set('excl', [...state.recommend.excludedDevs].sort().join(','));
     }
@@ -105,6 +108,8 @@ export function deserialize(params: URLSearchParams): Partial<AppState> {
       recommend.minTps = clamp(Math.round(minTps), 0, MIN_TPS_MAX);
     }
   }
+  const minq = params.get('minq');
+  if (minq !== null && QUANT_LEVELS.some((q) => q.id === minq)) recommend.minQuantId = minq;
   // Accept both 'excl' (current) and 'rexcl' (legacy from old recommend-mode param)
   const excl = params.get('excl') ?? params.get('rexcl');
   // Unknown developers (renamed, or a typo) would switch the pill filter out of its

@@ -26,4 +26,10 @@ describe('rejectionLabel', () => {
   test('excluded_dev returns the static label', () => {
     expect(rejectionLabel({ type: 'excluded_dev' })).toBe('Dev excluded');
   });
+
+  test('fits_below_floor names the quant it would match at', () => {
+    expect(rejectionLabel({ type: 'fits_below_floor', fitsQuantId: 'q3_k_m' })).toBe(
+      'Works at Q3_K_M',
+    );
+  });
 });

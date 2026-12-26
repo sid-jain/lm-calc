@@ -14,6 +14,10 @@ export const BUCKET_FITS_THRESHOLD = 0.9;
 
 // Default recommender constraints
 export const DEFAULT_MIN_TPS = 10;
+// Lowest weight quant the recommender may pick on Auto. Below Q4 quality drops off a
+// cliff (Q3_K_M loses ~0.15, Q2_K ~0.4 vs ~0.04 for Q4_K_M), and with biggest-first
+// ranking those heavily-quantized models would otherwise top the list.
+export const DEFAULT_MIN_QUANT_ID = 'q4_k_m';
 
 // Above this decode depth, quantized (non-FP16) KV stops being bandwidth-bound: dequant
 // compute dominates. The measurement tests skip the speed band there and the decode chart
