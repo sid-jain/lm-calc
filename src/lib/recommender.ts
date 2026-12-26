@@ -19,7 +19,6 @@ export interface Recommendation {
   kvQuant: KvCacheQuant;
   estimate: MemoryEstimate;
   speed: SpeedEstimate;
-  score: number;
 }
 
 // User-controlled or model-capability filters — any combination can apply simultaneously.
@@ -48,17 +47,30 @@ export interface RecommendOutput {
   rejected: RejectedRecommendation[];
 }
 
-// Score weighting: quality dominates, speed and params break ties.
-// A 0.005 quality step → 50 score units, larger than typical lowTps differences
-// and far larger than typical params differences.
+// Two separate decisions:
+//   1. Per model, the (weight, KV) combo is the lowest joint quality loss that fits and
+//      meets minTps; speed only breaks exact ties. A weighted score can't do this: on a
+//      fast GPU a 0.5B model's tps gain from dropping FP16 → Q6_K (hundreds of tok/s)
+//      outweighed any quality penalty, contradicting "highest quality that fits".
+//   2. Across models, rows rank biggest model first (total params): the list answers
+//      "what's the most capable model I can run". Ties go to the lower joint quality loss,
+//      then the higher lowTps. (A quality-first composite score put 0.5B models at the top
+//      on any fast GPU, ahead of 8B models running lossless.)
 //
 // Quality-loss values live on QuantLevel/KvCacheQuant directly (see quants.ts and
 // kvCacheQuants.ts). Key fact those tables capture: the Q4 → Q3 weight step is a
 // quality cliff (~0.11 perplexity), much larger than any FP16 → Q8 step (~0.005),
 // so the recommender will trade FP16 KV for Q8 KV before sliding past Q4_K_M.
-const QUALITY_PENALTY = 10000;
-const TPS_WEIGHT = 1;
-const PARAMS_WEIGHT = 0.001;
+const jointLoss = (r: Recommendation): number => r.quant.qualityLoss + r.kvQuant.qualityLoss;
+
+export function compareMatches(a: Recommendation, b: Recommendation): number {
+  return (
+    b.model.params - a.model.params ||
+    jointLoss(a) - jointLoss(b) ||
+    b.speed.lowTps - a.speed.lowTps ||
+    a.model.id.localeCompare(b.model.id)
+  );
+}
 
 export function recommend(models: Model[], quants: QuantLevel[], c: Constraints): RecommendOutput {
   const matches: Recommendation[] = [];
@@ -70,7 +82,10 @@ export function recommend(models: Model[], quants: QuantLevel[], c: Constraints)
   const kvCandidates = isAutoKvQuantId(c.kvCacheQuantId)
     ? KV_CACHE_QUANT_LEVELS
     : [resolveKvCacheQuant(c.kvCacheQuantId)];
-  const weightCandidates = c.lockQuantId ? quants.filter((q) => q.id === c.lockQuantId) : quants;
+  // An unknown lock id (stale URL) would leave no candidates and silently drop every
+  // model, so treat it as unlocked.
+  const locked = c.lockQuantId ? quants.filter((q) => q.id === c.lockQuantId) : [];
+  const weightCandidates = locked.length > 0 ? locked : quants;
 
   for (const model of models) {
     const filterReasons: FilterReason[] = [];
@@ -127,13 +142,16 @@ export function recommend(models: Model[], quants: QuantLevel[], c: Constraints)
           if (estimate.totalGB > c.ramGB) continue;
           const speed = decodeTokensPerSecond(model, weight, c.minContextLen, c.bandwidthGBps, kv);
           if (speed.lowTps < c.minTps) continue;
-          const score =
-            -QUALITY_PENALTY * (weight.qualityLoss + kv.qualityLoss) +
-            TPS_WEIGHT * speed.lowTps +
-            PARAMS_WEIGHT * model.params;
-          if (best === null || score > best.score) {
-            best = { model, quant: weight, kvQuant: kv, estimate, speed, score };
+          const loss = weight.qualityLoss + kv.qualityLoss;
+          const bestLoss: number =
+            best === null ? Infinity : best.quant.qualityLoss + best.kvQuant.qualityLoss;
+          if (
+            best !== null &&
+            (loss > bestLoss || (loss === bestLoss && speed.lowTps <= best.speed.lowTps))
+          ) {
+            continue;
           }
+          best = { model, quant: weight, kvQuant: kv, estimate, speed };
         }
       }
       // Guaranteed non-null: the cheapest combo passed the feasibility checks above.
@@ -144,7 +162,7 @@ export function recommend(models: Model[], quants: QuantLevel[], c: Constraints)
   }
 
   return {
-    matches: matches.sort((a, b) => b.score - a.score),
+    matches: matches.sort(compareMatches),
     rejected,
   };
 }

@@ -5,7 +5,8 @@ import { describe, expect, test } from 'vitest';
 import { models } from './loadModels';
 import { QUANT_LEVELS } from './quants';
 import { KV_CACHE_QUANT_LEVELS } from './kvCacheQuants';
-import { DEVICES } from './devices';
+import { COMPUTE_DOMINATED_DEPTH } from './config';
+import { DEVICES, vramGB } from './devices';
 import { estimateMemory, decodeTokensPerSecond } from './memory';
 
 // Regression gate: for every measured sample under benchmarks/measurements/,
@@ -63,8 +64,7 @@ const GEN_TOKENS_PAD = 128;
 // start being compute-bound (KV-dequant). See the comment in the speed test
 // below and METHODOLOGY.md "Decode speed limits". Picked from first RTX 3060 +
 // Llama 3.1 8B data — q-quant runs above this depth show efficiency 0.25–0.45,
-// well outside the bandwidth-bound formula's [0.50, 0.90] band.
-const COMPUTE_DOMINATED_DEPTH = 16384;
+// well outside the bandwidth-bound formula's [0.50, 0.92] band.
 
 const fixtures = loadFixtures();
 
@@ -196,12 +196,13 @@ if (fixtures.length === 0) {
           if (typeof device.memoryGB !== 'number') {
             test.skip(`${sampleLabel}: OOM check skipped (device.memoryGB unset)`, () => {});
           } else {
-            const memoryGB = device.memoryGB;
+            // Compare in decimal GB: the listed VRAM is GiB (a 12 GB card holds 12.88e9 bytes).
+            const memoryGB = vramGB(device)!;
             test(`${sampleLabel}: OOM agrees with predicted high band > GPU VRAM`, () => {
               const est = estimateMemory(model, wq, s.ctx, kvq);
               const msg =
                 `Measurement OOMed at ctx=${s.ctx} but calculator's high band ` +
-                `${est.rangeGB.high.toFixed(2)} GB still fits in ${memoryGB} GB ` +
+                `${est.rangeGB.high.toFixed(2)} GB still fits in ${memoryGB.toFixed(2)} GB ` +
                 `(point estimate ${est.totalGB.toFixed(2)} GB; ` +
                 `weights=${est.weightsGB.toFixed(2)} GB, kv=${est.kvCacheGB.toFixed(2)} GB)`;
               expect(est.rangeGB.high, msg).toBeGreaterThan(memoryGB);

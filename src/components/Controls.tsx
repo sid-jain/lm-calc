@@ -1,12 +1,21 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { CONTEXT_SNAPS, formatContext } from '../lib/contextSnaps';
 import { AUTO_KV_QUANT, AUTO_KV_QUANT_ID, KV_CACHE_QUANT_LEVELS } from '../lib/kvCacheQuants';
 import { AUTO_QUANT, AUTO_QUANT_ID, QUANT_LEVELS } from '../lib/quants';
-import { CATEGORY_LABELS, CUSTOM_DEVICE_ID, DEVICES, type Device } from '../lib/devices';
+import { BW_MAX, BW_MIN, MIN_TPS_MAX, RAM_MAX, RAM_MIN } from '../lib/config';
+import {
+  CATEGORY_LABELS,
+  CUSTOM_DEVICE_ID,
+  DEVICES,
+  appleGpuFraction,
+  type Device,
+} from '../lib/devices';
 import type { KvCacheQuantOption, WeightQuantOption } from '../lib/types';
 
 interface Props {
   ramGB: number;
+  /** Decimal GB the estimates are compared against (VRAM, or capped unified RAM). */
+  usableGB: number;
   contextLen: number;
   quant: WeightQuantOption;
   kvQuant: KvCacheQuantOption;
@@ -22,11 +31,8 @@ interface Props {
   onMinTps: (v: number) => void;
 }
 
-const RAM_MIN = 1;
-const RAM_MAX = 1024;
-
 function groupDevices(): { group: string; devices: Device[] }[] {
-  const order: Device['category'][] = ['system', 'apple', 'nvidia', 'amd'];
+  const order: Device['category'][] = ['system', 'apple', 'nvidia', 'amd', 'intel'];
   return order.map((cat) => ({
     group: CATEGORY_LABELS[cat as keyof typeof CATEGORY_LABELS],
     devices: DEVICES.filter((d) => d.category === cat),
@@ -35,6 +41,7 @@ function groupDevices(): { group: string; devices: Device[] }[] {
 
 export function Controls({
   ramGB,
+  usableGB,
   contextLen,
   quant,
   kvQuant,
@@ -54,9 +61,38 @@ export function Controls({
   const ramFixed = fixedMemoryGB !== undefined;
   const displayedRamGB = ramFixed ? fixedMemoryGB : ramGB;
   const [ramText, setRamText] = useState(String(displayedRamGB));
+  // Resync from state, but while the user is typing leave a partial entry alone: typing
+  // "1.6" commits 2, and rewriting the field to "2" mid-typing would fight them. Changes
+  // from elsewhere (device switch, Back) always resync.
+  const ramFocused = useRef(false);
   useEffect(() => {
-    setRamText(String(displayedRamGB));
+    setRamText((t) =>
+      ramFocused.current && Math.round(Number(t)) === displayedRamGB ? t : String(displayedRamGB),
+    );
   }, [displayedRamGB]);
+  // Same local-text pattern as RAM: a controlled number input that only accepts valid
+  // values can't be cleared, so backspacing "150" got stuck at "1".
+  const [bwText, setBwText] = useState(String(customBandwidthGBps));
+  const bwFocused = useRef(false);
+  useEffect(() => {
+    setBwText((t) =>
+      bwFocused.current && Math.round(Number(t)) === customBandwidthGBps
+        ? t
+        : String(customBandwidthGBps),
+    );
+  }, [customBandwidthGBps]);
+  const commitBw = (n: number) => {
+    onCustomBandwidth(n);
+    onDevice({ id: CUSTOM_DEVICE_ID, name: 'Custom', category: 'custom', bandwidthGBps: n });
+  };
+  const isApple = device.category === 'apple';
+  const ramHint = ramFixed
+    ? `Fixed by device (${usableGB.toFixed(1)} GB). Offload not modeled.`
+    : isApple
+      ? `GPU can wire ~${usableGB.toFixed(1)} GB (${Math.round(appleGpuFraction(ramGB) * 100)}% by default; raise with sysctl iogpu.wired_limit_mb).`
+      : device.unifiedMemory
+        ? `Unified memory: enter what the OS lets the GPU allocate, not the total (= ${usableGB.toFixed(1)} GB).`
+        : `RAM available for the model and KV cache (= ${usableGB.toFixed(1)} GB).`;
   return (
     <div className="space-y-4">
       {/* Row 1 — hardware: device + memory */}
@@ -77,11 +113,16 @@ export function Controls({
                 onChange={(e) => {
                   const id = e.target.value;
                   if (id === CUSTOM_DEVICE_ID) {
+                    // Start from the device being left, so Custom is "this, but tweaked":
+                    // its bandwidth, and a fixed-VRAM card's memory. (An Apple preset's
+                    // RAM is kept as entered; Custom applies no GPU cap.)
+                    // Floor: Custom must not get more memory than the card (L4 22.5 → 22).
+                    if (device.memoryGB !== undefined) onRamGB(Math.floor(device.memoryGB));
                     onDevice({
                       id: CUSTOM_DEVICE_ID,
                       name: 'Custom',
                       category: 'custom',
-                      bandwidthGBps: customBandwidthGBps,
+                      bandwidthGBps: device.bandwidthGBps,
                     });
                     return;
                   }
@@ -95,7 +136,7 @@ export function Controls({
                     {devices.map((d) => (
                       <option key={d.id} value={d.id}>
                         {d.name} | {d.bandwidthGBps} GB/s
-                        {d.memoryGB !== undefined ? ` · ${d.memoryGB} GB VRAM` : ''}
+                        {d.memoryGB !== undefined ? ` · ${d.memoryGB} GiB VRAM` : ''}
                       </option>
                     ))}
                   </optgroup>
@@ -106,20 +147,28 @@ export function Controls({
                 <>
                   <input
                     type="number"
-                    min={1}
-                    max={10000}
+                    min={BW_MIN}
+                    max={BW_MAX}
                     step={1}
-                    value={customBandwidthGBps}
+                    value={bwText}
+                    onFocus={() => (bwFocused.current = true)}
                     onChange={(e) => {
-                      const n = Number(e.target.value);
-                      if (Number.isFinite(n) && n > 0) {
-                        onCustomBandwidth(Math.round(n));
-                        onDevice({
-                          id: CUSTOM_DEVICE_ID,
-                          name: 'Custom',
-                          category: 'custom',
-                          bandwidthGBps: Math.round(n),
-                        });
+                      const v = e.target.value;
+                      setBwText(v);
+                      const n = Number(v);
+                      if (v !== '' && Number.isFinite(n) && n >= BW_MIN && n <= BW_MAX) {
+                        commitBw(Math.round(n));
+                      }
+                    }}
+                    onBlur={() => {
+                      bwFocused.current = false;
+                      const n = Number(bwText);
+                      if (bwText !== '' && Number.isFinite(n)) {
+                        const clamped = Math.max(BW_MIN, Math.min(BW_MAX, Math.round(n)));
+                        setBwText(String(clamped));
+                        commitBw(clamped);
+                      } else {
+                        setBwText(String(customBandwidthGBps));
                       }
                     }}
                     className="h-11 w-24 shrink-0 rounded border border-slate-300 bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100 px-3 text-right text-lg font-semibold tabular-nums focus:outline-none focus:ring-2 focus:ring-sky-500 dark:border-slate-700"
@@ -139,7 +188,7 @@ export function Controls({
               htmlFor="ram-input"
               className="block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
             >
-              Memory <span className="text-slate-400 dark:text-slate-500">· GB</span>
+              Memory <span className="text-slate-400 dark:text-slate-500">· GiB</span>
             </label>
             <input
               id="ram-input"
@@ -148,6 +197,7 @@ export function Controls({
               max={RAM_MAX}
               step={1}
               value={ramFixed ? String(displayedRamGB) : ramText}
+              onFocus={() => (ramFocused.current = true)}
               disabled={ramFixed}
               onChange={(e) => {
                 const v = e.target.value;
@@ -158,6 +208,7 @@ export function Controls({
                 }
               }}
               onBlur={() => {
+                ramFocused.current = false;
                 const n = Number(ramText);
                 if (Number.isFinite(n) && ramText !== '') {
                   const clamped = Math.max(RAM_MIN, Math.min(RAM_MAX, Math.round(n)));
@@ -169,11 +220,7 @@ export function Controls({
               }}
               className="mt-2 h-11 w-full rounded border border-slate-300 bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100 px-3 text-lg font-semibold tabular-nums focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700"
             />
-            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-              {ramFixed
-                ? 'Fixed by device. Offload not modeled.'
-                : 'RAM available for the model and KV cache.'}
-            </p>
+            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">{ramHint}</p>
           </div>
         </div>
       </section>
@@ -217,10 +264,10 @@ export function Controls({
             <div className="mt-2 flex h-11 items-center gap-3">
               <input
                 id="min-tps"
-                aria-label="Min speed slider"
+                aria-valuetext={`${minTps} tokens per second`}
                 type="range"
                 min={0}
-                max={60}
+                max={MIN_TPS_MAX}
                 step={1}
                 value={minTps}
                 onChange={(e) => onMinTps(Number(e.target.value))}

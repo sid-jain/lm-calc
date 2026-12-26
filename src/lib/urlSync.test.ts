@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { INITIAL_STATE } from './appState';
 import type { AppState } from './appState';
+import { MAX_SERIES } from './config';
 import { deserialize, serialize } from './urlSync';
 
 function roundTrip(state: AppState): AppState {
@@ -44,8 +45,14 @@ describe('urlSync — round-trip', () => {
     expect(result.profile.deviceId).toBe('ddr5-dual');
   });
 
-  test('default (auto) kvCacheQuantId is omitted from URL', () => {
-    expect(serialize(INITIAL_STATE).get('kvq')).toBeNull();
+  test('kvq is always written, auto included', () => {
+    expect(serialize(INITIAL_STATE).get('kvq')).toBe('auto');
+    expect(roundTrip(INITIAL_STATE).profile.kvCacheQuantId).toBe('auto');
+  });
+
+  test('an empty minTps param is ignored, not read as 0', () => {
+    const st = deserialize(new URLSearchParams('minTps='));
+    expect(st.recommend?.minTps).toBeUndefined();
   });
 
   test('non-default kvCacheQuantId round-trips via kvq param', () => {
@@ -67,12 +74,13 @@ describe('urlSync — round-trip', () => {
     expect(roundTrip(state).profile.kvCacheQuantId).toBe('fp16');
   });
 
-  test('ram param is omitted when device has fixed memory', () => {
+  test('ram is kept on fixed-memory devices, so switching back to a Mac restores it', () => {
     const state: AppState = {
       ...INITIAL_STATE,
       profile: { ...INITIAL_STATE.profile, deviceId: 'rtx-4090', ramGB: 64 },
     };
-    expect(serialize(state).get('ram')).toBeNull();
+    expect(serialize(state).get('ram')).toBe('64');
+    expect(roundTrip(state).profile.ramGB).toBe(64);
   });
 
   test('custom device bw only serialized when deviceId=custom', () => {
@@ -157,7 +165,18 @@ describe('urlSync — round-trip', () => {
     expect(params.get('charts')).toBe(
       'llama-3-1-8b:rtx-3060-12gb:q4_k_m:fp16,llama-3-1-8b:rtx-4070:q4_k_m:q4_0',
     );
-    expect(roundTrip(state).series).toEqual(state.series);
+    // Colour slots aren't in the URL; loaded series get them in URL order.
+    expect(roundTrip(state).series).toEqual(state.series.map((x, i) => ({ ...x, colorSlot: i })));
+  });
+
+  test('charts param is capped at MAX_SERIES', () => {
+    const tuples = ['fp16', 'q8_0', 'q4_0'].flatMap((kv) =>
+      ['rtx-3060-12gb', 'rtx-4070', 'rtx-4090'].map((g) => `llama-3-1-8b:${g}:q4_k_m:${kv}`),
+    );
+    expect(tuples).toHaveLength(9);
+    expect(deserialize(new URLSearchParams(`charts=${tuples.join(',')}`)).series).toHaveLength(
+      MAX_SERIES,
+    );
   });
 
   test('charts param drops tuples that reference unknown ids', () => {
@@ -168,6 +187,35 @@ describe('urlSync — round-trip', () => {
     const partial = deserialize(params);
     expect(partial.series).toHaveLength(1);
     expect(partial.series?.[0].modelId).toBe('llama-3-1-8b');
+  });
+
+  test('duplicate charts tuples from a hand-edited URL collapse to one series', () => {
+    const t = 'llama-3-1-8b:rtx-3060-12gb:q4_k_m:fp16';
+    expect(deserialize(new URLSearchParams(`charts=${t},${t}`)).series).toHaveLength(1);
+  });
+
+  test('unknown quant / kvq / device ids are dropped, known and auto ids kept', () => {
+    const bad = deserialize(new URLSearchParams('quant=bogus&kvq=q3&device=rtx-9999&ctx=8192'));
+    expect(bad.profile?.quantId).toBe(INITIAL_STATE.profile.quantId);
+    expect(bad.profile?.kvCacheQuantId).toBe(INITIAL_STATE.profile.kvCacheQuantId);
+    expect(bad.profile?.deviceId).toBe(INITIAL_STATE.profile.deviceId);
+    const good = deserialize(new URLSearchParams('quant=auto&kvq=q8_0&device=custom'));
+    expect(good.profile?.quantId).toBe('auto');
+    expect(good.profile?.kvCacheQuantId).toBe('q8_0');
+    expect(good.profile?.deviceId).toBe('custom');
+  });
+
+  test('hand-edited numbers are clamped/snapped to what the controls can show', () => {
+    const p = deserialize(
+      new URLSearchParams('ram=1e9&ctx=5000&bw=1e9&device=custom&minTps=999&excl=Nope'),
+    ).profile!;
+    expect(p.ramGB).toBe(1024);
+    expect(p.contextLen).toBe(4096);
+    expect(p.customBandwidthGBps).toBe(20000);
+    const r = deserialize(new URLSearchParams('minTps=999&excl=Nope,Meta')).recommend!;
+    expect(r.minTps).toBe(100);
+    expect(r.excludedDevs).toEqual(['Meta']);
+    expect(deserialize(new URLSearchParams('ram=0.3')).profile?.ramGB).toBe(1);
   });
 
   test('malformed charts tuples are silently dropped', () => {

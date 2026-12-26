@@ -24,21 +24,21 @@ Which open-weight LLMs will actually run on your hardware, and at which quant? T
 
 ### Results (outputs)
 
-**Matched models** — ranked by a composite score that prefers higher quant quality, then higher speed, then larger parameter count. Each row shows:
+**Matched models** — biggest model first (total parameters, so MoE models rank by their total and Qwen 4's n-gram tables count), so the top of the list is the most capable model your hardware can run; ties go to higher quant quality, then speed. Each row shows:
 
 - Recommended weight + KV cache quant badges (the highest-quality combo that satisfies all constraints)
 - Memory range (weights + KV cache + overhead, ×0.90 – ×1.30 of point estimate)
 - Decode speed range (×0.50 – ×0.92 of theoretical maximum)
 - Click to expand: full memory breakdown, architectural details, HuggingFace link
 
-**Filtered-out models** — collapsible section below the matches. Each filtered model shows all reasons that apply:
+**Filtered-out models** — listed below the matches. Each filtered model shows all reasons that apply:
 
-| Reason       | Meaning                                                                 |
-| ------------ | ----------------------------------------------------------------------- |
-| Needs ≥X GB  | Even the lowest-quality quant exceeds your RAM budget                   |
-| Max Y tok/s  | Fits in RAM (or would, if budget were larger) but can't reach min speed |
-| Max ZK ctx   | Model's maximum context is below your required context length           |
-| Dev excluded | Filtered out by your developer selection                                |
+| Reason       | Meaning                                                                     |
+| ------------ | --------------------------------------------------------------------------- |
+| Needs ≥X GB  | Even the lowest quant (with the lowest KV quant) exceeds your memory budget |
+| Max Y tok/s  | Fits in RAM (or would, if budget were larger) but can't reach min speed     |
+| Max ZK ctx   | Model's maximum context is below your required context length               |
+| Dev excluded | Filtered out by your developer selection                                    |
 
 RAM and speed failures are computed independently: a model can show both if it's too large _and_ too slow on your bandwidth.
 
