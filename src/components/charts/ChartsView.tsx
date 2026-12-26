@@ -2,13 +2,15 @@ import type { Series } from '../../lib/appState';
 import { DecodeVsDepthChart } from './DecodeVsDepthChart';
 import { MemoryVsCtxChart } from './MemoryVsCtxChart';
 import { SeriesManager } from './SeriesManager';
+import { MAX_SERIES } from './chartScales';
 
 export interface ChartsViewProps {
   series: Series[];
-  // Pre-fill values for the add-series popover, taken from whatever the user
-  // currently has selected on the calculator. Keeps the two surfaces feeling
-  // continuous — open Charts after picking a model + GPU and the first add
-  // is one click instead of four.
+  // Seed for the add-series popover: the calculator's current device, weight
+  // quant and KV quant, plus a placeholder model (App passes the first model in
+  // the list — the calculator has no single selected model).
+  // pickDefaultSeries swaps in a measured fixture when that pair has none,
+  // preferring one on the same GPU.
   defaultSeries: Series;
   onAdd: (s: Series) => void;
   onRemove: (index: number) => void;
@@ -26,9 +28,10 @@ export function ChartsView({
     <div>
       <p className="mb-4 text-sm text-slate-600 dark:text-slate-400">
         Compare predicted memory and decode throughput across configurations. Each series is one
-        (model, GPU, weight quant, KV quant) tuple — add as many as you want to compare. Measured
+        (model, GPU, weight quant, KV quant) tuple — add up to {MAX_SERIES} to compare. Measured
         points from <code className="text-xs">benchmarks/measurements/</code> overlay the prediction
-        lines where data exists; OOM rows render as red ×.
+        lines where data exists. OOM rows render as a red × on the memory chart; the decode chart
+        leaves them out (an OOM run has no tok/s).
       </p>
 
       <SeriesManager
@@ -54,8 +57,14 @@ export function ChartsView({
             </div>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
               Solid line: predicted total memory. Shaded band (single-series only): the calculator's
-              0.90×–1.30× confidence range. Dashed horizontal line: GPU VRAM. Filled circles:
-              measured peak VRAM. Red ×: measured OOM.
+              0.90×–1.30× confidence range. Dashed horizontal line: GPU VRAM (labelled in GiB, as
+              sold; plotted in GB like everything else). Unified-memory devices (e.g. Apple Silicon,
+              DGX Spark) and system RAM have no fixed VRAM, so they get no ceiling line. Filled
+              circles: measured peak VRAM with the cache filled to that context. Hollow circles:
+              peak from a run that stopped short of a full cache, so not proof the full context
+              fits. Red ×: measured OOM, drawn at the VRAM ceiling (or at the predicted memory on a
+              device with no ceiling). Markers from different series at the same (or a nearly equal)
+              context and memory are nudged sideways so none hide.
             </p>
           </section>
 
@@ -67,10 +76,14 @@ export function ChartsView({
               <DecodeVsDepthChart series={series} />
             </div>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Solid line: theoretical bandwidth-bound tok/s. Shaded band (single-series only): the
-              0.50×–0.92× efficiency range. Amber region from depth ≥ 16K marks where KV-dequant
-              compute starts to dominate the bandwidth-bound formula — measured points there often
-              fall below the prediction by design.
+              Solid line: predicted tok/s, the midpoint of the 0.50×–0.92× bandwidth-efficiency
+              range the calculator shows (and uses for its speed tier). Shaded band (single-series
+              only): that range. When a series uses quantized (Q8_0 / Q4_0) KV and its model's
+              context reaches past 16K, an amber region from depth 16K onward marks where KV-dequant
+              compute starts to dominate the bandwidth-bound formula — measured quantized-KV points
+              there often fall below the prediction by design. FP16 KV needs no dequant and isn't
+              affected. Dots: measured tok/s. Markers at the same (or a nearly equal) depth and
+              speed, from different context runs or series, are nudged sideways so none hide.
             </p>
           </section>
         </div>

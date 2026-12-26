@@ -87,15 +87,22 @@ export interface DataPointProps {
   cx: number;
   cy: number;
   color: string;
-  kind?: 'ok' | 'oom';
+  // ok: filled circle (measured, full cache). partial: hollow circle — measured,
+  // but the run never filled the cache to ctx, so it is not a "fits" result.
+  // oom: red ×.
+  kind?: 'ok' | 'partial' | 'oom';
   // Tooltip text via title element — works without a JS popover layer.
   title?: string;
 }
 
+// Halo matching the chart card background (bg-white / dark:bg-slate-950), so
+// overlapping markers stay separable in both themes.
+const HALO = 'stroke-white dark:stroke-slate-950';
+
 export function DataPoint({ cx, cy, color, kind = 'ok', title }: DataPointProps): JSX.Element {
   // OOM markers: red × overlay regardless of series color — the cliff is the
   // narrative, not which series caused it. OK markers: filled circle in the
-  // series color.
+  // series color. Partial markers: ring in the series color.
   if (kind === 'oom') {
     const r = 4;
     return (
@@ -106,8 +113,22 @@ export function DataPoint({ cx, cy, color, kind = 'ok', title }: DataPointProps)
       </g>
     );
   }
+  if (kind === 'partial') {
+    return (
+      <circle
+        cx={cx}
+        cy={cy}
+        r={3.5}
+        stroke={color}
+        strokeWidth={1.5}
+        className="fill-white dark:fill-slate-950"
+      >
+        {title ? <title>{title}</title> : null}
+      </circle>
+    );
+  }
   return (
-    <circle cx={cx} cy={cy} r={3} fill={color} stroke="white" strokeWidth={1}>
+    <circle cx={cx} cy={cy} r={3} fill={color} strokeWidth={1} className={HALO}>
       {title ? <title>{title}</title> : null}
     </circle>
   );
