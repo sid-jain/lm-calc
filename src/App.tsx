@@ -107,7 +107,30 @@ export function App(): JSX.Element {
     <div className="mx-auto max-w-4xl px-4 py-6">
       <header className="mb-6 flex flex-wrap items-center justify-between gap-y-2">
         <div className="flex items-baseline gap-2">
-          <h1 className="text-xl font-bold tracking-tight">LM Calc</h1>
+          <h1 className="text-xl font-bold tracking-tight">
+            {/* Home: back to the calculator with the current settings (like Back would).
+                Modified / middle clicks fall through to the plain link, so a new tab
+                opens a fresh "/" with defaults. */}
+            <a
+              href="/"
+              onClick={(e) => {
+                if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                e.preventDefault();
+                dispatch({ type: 'SET_VIEW', view: 'calculator' });
+                window.scrollTo({ top: 0 });
+              }}
+              className="inline-flex items-baseline gap-2 rounded hover:text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:hover:text-slate-300"
+            >
+              {/* Baseline-aligned link so the version badge still lines up with the title. */}
+              <svg viewBox="0 0 32 32" aria-hidden="true" className="h-6 w-6 shrink-0 self-center">
+                <rect width="32" height="32" rx="6" fill="#0f172a" />
+                <rect x="6" y="8" width="20" height="4" rx="2" fill="#34d399" />
+                <rect x="6" y="14" width="14" height="4" rx="2" fill="#34d399" />
+                <rect x="6" y="20" width="8" height="4" rx="2" fill="#34d399" />
+              </svg>
+              LM Calc
+            </a>
+          </h1>
           <span
             title="Pre-release — math, model list, and UI may all change"
             className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-700 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-300"
