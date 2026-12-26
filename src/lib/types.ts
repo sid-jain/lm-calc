@@ -1,4 +1,11 @@
-export type AttentionType = 'full' | 'gqa' | 'mqa' | 'mixed' | 'mla' | 'hybrid-linear';
+export type AttentionType =
+  | 'full'
+  | 'gqa'
+  | 'mqa'
+  | 'mixed'
+  | 'mla'
+  | 'hybrid-linear'
+  | 'compressed';
 
 export interface Model {
   id: string;
@@ -21,6 +28,21 @@ export interface Model {
     slidingWindowSize: number | null;
     fullAttentionRatio: number | null;
     kvLoraRank: number | null;
+    // Mixed attention only: KV shape of the full-attention layers when it differs from the
+    // sliding layers (Gemma 4: 4 × 512 global vs 16 × 256 sliding). Absent/null → same.
+    fullKvHeads?: number | null;
+    fullHeadDim?: number | null;
+    // Compressed attention only (DeepSeek V4): per-layer KV compression ratio — 0 means a
+    // sliding-window-only layer, r > 0 caches ctx / r compressed entries plus the window.
+    // The densest ratio's layers (CSA) also keep an indexer key of indexHeadDim per entry.
+    compressRatios?: number[] | null;
+    indexHeadDim?: number | null;
+    // MLA only: sparse-attention (DSA) indexer keys — indexedLayers layers each cache one
+    // indexHeadDim key per token (DeepSeek V3.2, GLM-5.3, Kimi K3.1, Mistral Large 4).
+    indexedLayers?: number | null;
+    // MLA only: layers that own a KV cache when some reuse another layer's (Mistral Large 4
+    // kv_source_layers: 63 of 72). Absent → every MLA layer caches its own.
+    kvSourceLayers?: number | null;
     qkRopeHeadDim: number | null;
   };
 }

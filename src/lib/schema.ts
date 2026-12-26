@@ -18,10 +18,16 @@ export const ModelSchema = z
       vocabSize: z.number().int().positive(),
       tiedEmbeddings: z.boolean(),
       maxContext: z.number().int().positive(),
-      attentionType: z.enum(['full', 'gqa', 'mqa', 'mixed', 'mla', 'hybrid-linear']),
+      attentionType: z.enum(['full', 'gqa', 'mqa', 'mixed', 'mla', 'hybrid-linear', 'compressed']),
       slidingWindowSize: z.number().int().positive().nullable(),
       fullAttentionRatio: z.number().min(0).max(1).nullable(),
       kvLoraRank: z.number().int().positive().nullable(),
+      fullKvHeads: z.number().int().positive().nullable().optional(),
+      fullHeadDim: z.number().int().positive().nullable().optional(),
+      compressRatios: z.array(z.number().int().nonnegative()).nullable().optional(),
+      indexHeadDim: z.number().int().positive().nullable().optional(),
+      indexedLayers: z.number().int().positive().nullable().optional(),
+      kvSourceLayers: z.number().int().positive().nullable().optional(),
       qkRopeHeadDim: z.number().int().positive().nullable(),
     }),
   })
@@ -42,6 +48,33 @@ export const ModelSchema = z
       (m.arch.kvLoraRank !== null && m.arch.qkRopeHeadDim !== null),
     'mla attention requires kvLoraRank and qkRopeHeadDim',
   )
-  .refine((m) => !m.isMoE || m.activeParams !== null, 'MoE models require activeParams');
+  .refine(
+    (m) =>
+      m.arch.attentionType !== 'compressed' ||
+      (m.arch.compressRatios?.length === m.arch.layers && m.arch.slidingWindowSize !== null),
+    'compressed attention requires one compressRatio per layer and slidingWindowSize',
+  )
+  .refine(
+    (m) => !m.arch.indexedLayers || (m.arch.indexHeadDim ?? null) !== null,
+    'indexedLayers requires indexHeadDim',
+  )
+  .refine(
+    (m) =>
+      (m.arch.indexedLayers ?? 0) <= m.arch.layers && (m.arch.kvSourceLayers ?? 0) <= m.arch.layers,
+    'indexedLayers / kvSourceLayers cannot exceed layers',
+  )
+  .refine((m) => !m.isMoE || m.activeParams !== null, 'MoE models require activeParams')
+  .refine(
+    (m) => m.isMoE || m.activeParams === null,
+    'activeParams is only meaningful for MoE models',
+  )
+  .refine(
+    (m) => m.activeParams === null || m.activeParams <= m.params,
+    'activeParams cannot exceed params',
+  );
 
-export const ModelsSchema = z.array(ModelSchema);
+// Ids key URL state (charts series) and fixtures, so two repos deriving the same id would
+// silently alias each other.
+export const ModelsSchema = z
+  .array(ModelSchema)
+  .refine((ms) => new Set(ms.map((m) => m.id)).size === ms.length, 'model ids must be unique');

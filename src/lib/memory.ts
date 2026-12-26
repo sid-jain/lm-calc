@@ -19,13 +19,13 @@ const ESTIMATE_LOW_FACTOR = 0.9;
 // gemma+rtx-4070+ctx=4096+q4_0 at measured/point ≈ 1.23; 1.30 gives ~5%
 // headroom. Future per-model architecture-aware overhead would let us tighten.
 const ESTIMATE_HIGH_FACTOR = 1.3;
-const DECODE_EFFICIENCY_LOW = 0.5;
+export const DECODE_EFFICIENCY_LOW = 0.5;
 // Bumped 0.85 → 0.92 based on RTX 3060 + Llama 3.1 8B Q4_K_M measurements:
 // every fp16-KV decode came in at 0.85–0.904 of the bandwidth-bound theoretical
 // max (see benchmarks/measurements/llama-3-1-8b__rtx-3060-12gb.json). 0.92
 // gives ~1.5% headroom over the observed max. Future multi-GPU data may
 // revise this further.
-const DECODE_EFFICIENCY_HIGH = 0.92;
+export const DECODE_EFFICIENCY_HIGH = 0.92;
 
 export function weightsGB(model: Model, quant: QuantLevel): number {
   return model.params * quant.bytesPerParam;
@@ -45,13 +45,42 @@ export function kvCacheGB(model: Model, contextLen: number, kvQuant?: KvCacheQua
     fullAttentionRatio,
     kvLoraRank,
     qkRopeHeadDim,
+    fullKvHeads,
+    fullHeadDim,
+    compressRatios,
+    indexHeadDim,
+    indexedLayers,
+    kvSourceLayers,
   } = model.arch;
+
+  if (attentionType === 'compressed' && compressRatios) {
+    // DeepSeek V4 CSA/HCA: each layer keeps the last slidingWindowSize tokens plus
+    // ceil(ctx / r) compressed entries. One shared K=V vector (kvHeads × headDim) per
+    // entry; the densest-ratio (CSA) layers add an indexer key per compressed entry.
+    const window = Math.min(ctx, slidingWindowSize ?? 0);
+    const nonzero = compressRatios.filter((r) => r > 0);
+    const csaRatio = nonzero.length > 0 ? Math.min(...nonzero) : 0;
+    let elements = 0;
+    for (const r of compressRatios) {
+      const compressed = r > 0 ? Math.ceil(ctx / r) : 0;
+      elements += (compressed + window) * kvHeads * headDim;
+      if (r > 0 && r === csaRatio) elements += compressed * (indexHeadDim ?? 0);
+    }
+    return (elements * bpe) / 1e9;
+  }
 
   if (attentionType === 'mla') {
     // MLA stores a compressed KV latent + a rope-K cache, shared across all heads (per layer).
     // Per token per layer: (kv_lora_rank + qk_rope_head_dim) × bytesPerElement.
+    // MLA + linear hybrids (Kimi K3) set fullAttentionRatio: only the MLA layers cache
+    // per-token state; the linear-attention layers' fixed state folds into overhead.
     const perTokenPerLayer = ((kvLoraRank ?? 0) + (qkRopeHeadDim ?? 0)) * bpe;
-    return (layers * perTokenPerLayer * ctx) / 1e9;
+    const mlaLayers =
+      kvSourceLayers ??
+      (fullAttentionRatio === null ? layers : Math.round(layers * fullAttentionRatio));
+    // DSA indexer: one indexHeadDim key per token on each layer with its own indexer.
+    const indexerPerToken = (indexedLayers ?? 0) * (indexHeadDim ?? 0) * bpe;
+    return ((mlaLayers * perTokenPerLayer + indexerPerToken) * ctx) / 1e9;
   }
 
   // Standard KV: 2 (K + V) × kv_heads × head_dim × ctx × bytesPerElement.
@@ -61,7 +90,9 @@ export function kvCacheGB(model: Model, contextLen: number, kvQuant?: KvCacheQua
     const fullLayers = Math.round(layers * (fullAttentionRatio ?? 0));
     const slidingLayers = layers - fullLayers;
     const slidingCtx = Math.min(ctx, slidingWindowSize ?? ctx);
-    const bytes = fullLayers * bytesPerLayerAt(ctx) + slidingLayers * bytesPerLayerAt(slidingCtx);
+    // Full layers may use their own KV shape (Gemma 4 global layers: fewer, wider heads).
+    const fullBytesPerLayer = 2 * (fullKvHeads ?? kvHeads) * (fullHeadDim ?? headDim) * ctx * bpe;
+    const bytes = fullLayers * fullBytesPerLayer + slidingLayers * bytesPerLayerAt(slidingCtx);
     return bytes / 1e9;
   }
 
@@ -97,25 +128,6 @@ export function decodeTokensPerSecond(
     kvBytesPerToken,
     bandwidthGBps,
   };
-}
-
-// Find the highest-quality quant strictly smaller than `current` whose total memory still
-// fits in `ramGB`. Returns null if no smaller quant fits (or `current` is already the
-// smallest). `quants` is expected ordered from largest bytesPerParam to smallest, matching
-// QUANT_LEVELS — we walk it in order so the first hit is the highest-quality fit.
-export function largestFittingQuant(
-  model: Model,
-  contextLen: number,
-  ramGB: number,
-  current: QuantLevel,
-  quants: QuantLevel[],
-  kvQuant?: KvCacheQuant,
-): QuantLevel | null {
-  for (const q of quants) {
-    if (q.bytesPerParam >= current.bytesPerParam) continue;
-    if (estimateMemory(model, q, contextLen, kvQuant).totalGB <= ramGB) return q;
-  }
-  return null;
 }
 
 export function estimateMemory(

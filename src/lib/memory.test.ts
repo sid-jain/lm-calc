@@ -1,13 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { resolveKvCacheQuant } from './kvCacheQuants';
-import {
-  weightsGB,
-  kvCacheGB,
-  estimateMemory,
-  decodeTokensPerSecond,
-  largestFittingQuant,
-} from './memory';
-import { QUANT_LEVELS } from './quants';
+import { weightsGB, kvCacheGB, estimateMemory, decodeTokensPerSecond } from './memory';
 import type { Model } from './types';
 
 const LLAMA_3_1_8B: Model = {
@@ -98,6 +91,26 @@ describe('kvCacheGB — uniform GQA', () => {
 });
 
 describe('kvCacheGB — mixed attention', () => {
+  test('Gemma 4-style full layers use their own KV shape (4 × 512 vs 16 × 256)', () => {
+    const g4: Model = {
+      ...GEMMA_2_9B,
+      arch: {
+        ...GEMMA_2_9B.arch,
+        layers: 60,
+        kvHeads: 16,
+        headDim: 256,
+        slidingWindowSize: 1024,
+        maxContext: 262144,
+        fullAttentionRatio: 10 / 60,
+        fullKvHeads: 4,
+        fullHeadDim: 512,
+      },
+    };
+    const ctx = 32768;
+    const expected = (10 * 2 * 4 * 512 * ctx * 2 + 50 * 2 * 16 * 256 * 1024 * 2) / 1e9;
+    expect(kvCacheGB(g4, ctx)).toBeCloseTo(expected, 9);
+  });
+
   test('Gemma 2 9B at 8192 ctx', () => {
     expect(kvCacheGB(GEMMA_2_9B, 8192)).toBeCloseTo(2.113929216, 9);
   });
@@ -147,6 +160,58 @@ describe('kvCacheGB — MLA', () => {
     const naive =
       (KIMI_K2.arch.layers * 2 * KIMI_K2.arch.kvHeads * KIMI_K2.arch.headDim * 8192 * 2) / 1e9;
     expect(naive / mla).toBeGreaterThan(30);
+  });
+
+  test('compressed (DeepSeek V4): window + ctx/r entries per layer, indexer on CSA layers', () => {
+    const v4: Model = {
+      ...KIMI_K2,
+      arch: {
+        ...KIMI_K2.arch,
+        layers: 3,
+        kvHeads: 1,
+        headDim: 512,
+        attentionType: 'compressed',
+        slidingWindowSize: 128,
+        kvLoraRank: null,
+        qkRopeHeadDim: 64,
+        compressRatios: [0, 4, 128],
+        indexHeadDim: 128,
+      },
+    };
+    const ctx = 8192;
+    // layer 0: 128 window; layer 1: 2048 + 128 (+ 2048 × 128 indexer); layer 2: 64 + 128.
+    const elements = 128 * 512 + (2048 + 128) * 512 + 2048 * 128 + (64 + 128) * 512;
+    expect(kvCacheGB(v4, ctx)).toBeCloseTo((elements * 2) / 1e9, 12);
+    // Far below the same model read as full-context MQA with separate K and V.
+    const mqa = (3 * 2 * 512 * ctx * 2) / 1e9;
+    expect(kvCacheGB(v4, ctx)).toBeLessThan(mqa / 4);
+  });
+
+  test('MLA + DSA indexer and KV reuse (Mistral Large 4-style)', () => {
+    const m: Model = {
+      ...KIMI_K2,
+      arch: {
+        ...KIMI_K2.arch,
+        layers: 72,
+        kvSourceLayers: 63,
+        indexedLayers: 44,
+        indexHeadDim: 128,
+      },
+    };
+    // (63 owners × 576 + 44 indexers × 128) elements × 2 bytes × 8192 ctx.
+    expect(kvCacheGB(m, 8192)).toBeCloseTo(((63 * 576 + 44 * 128) * 2 * 8192) / 1e9, 12);
+  });
+
+  test('MLA + linear hybrid (Kimi K3) counts only the MLA layers', () => {
+    // Kimi K3: 93 layers, 24 Gated MLA + 69 KDA. 24 × 1152 bytes × 8192 / 1e9.
+    const k3: Model = {
+      ...KIMI_K2,
+      arch: { ...KIMI_K2.arch, layers: 93, fullAttentionRatio: 24 / 93 },
+    };
+    expect(kvCacheGB(k3, 8192)).toBeCloseTo((24 * 1152 * 8192) / 1e9, 9);
+    // Same dims with every layer MLA would be 93/24 ≈ 3.9× larger.
+    const allMla: Model = { ...k3, arch: { ...k3.arch, fullAttentionRatio: null } };
+    expect(kvCacheGB(allMla, 8192) / kvCacheGB(k3, 8192)).toBeCloseTo(93 / 24, 6);
   });
 });
 
@@ -280,6 +345,9 @@ describe('estimateMemory', () => {
     );
     expect(e.rangeGB.low).toBeLessThan(e.totalGB);
     expect(e.rangeGB.high).toBeGreaterThan(e.totalGB);
+    // Pin the documented band (METHODOLOGY.md, README): ×0.90 – ×1.30.
+    expect(e.rangeGB.low / e.totalGB).toBeCloseTo(0.9, 12);
+    expect(e.rangeGB.high / e.totalGB).toBeCloseTo(1.3, 12);
   });
 });
 
@@ -371,26 +439,6 @@ describe('decodeTokensPerSecond', () => {
     const at500 = decodeTokensPerSecond(LLAMA_3_1_8B, Q4_K_M, 8192, 500).theoreticalTps;
     const at1000 = decodeTokensPerSecond(LLAMA_3_1_8B, Q4_K_M, 8192, 1000).theoreticalTps;
     expect(at1000 / at500).toBeCloseTo(2, 9);
-  });
-});
-
-describe('largestFittingQuant — KV quant pass-through', () => {
-  // Llama 3.1 8B at 131072 ctx, RAM=10 GB, current=Q4_K_M, KV=FP16:
-  //   weights at Q4_K_M = 4.85 GB, KV FP16 = 17.18 GB → total ≈ 22.53 GB (over 10 GB)
-  //   smaller weight quants (Q4_0, Q3_K_M, Q2_K) are also dwarfed by KV cache → no fit
-  // With KV=Q4_0:
-  //   KV ≈ 4.83 GB; Q4_0 weights ≈ 4.52 GB → total ≈ 9.85 GB (fits)
-  test('respects kvQuant when probing smaller weight quants', () => {
-    const Q4_K_M = QUANT_LEVELS.find((q) => q.id === 'q4_k_m')!;
-    const fp16 = resolveKvCacheQuant('fp16');
-    const q4Kv = resolveKvCacheQuant('q4_0');
-
-    const fitFp16 = largestFittingQuant(LLAMA_3_1_8B, 131072, 10, Q4_K_M, QUANT_LEVELS, fp16);
-    expect(fitFp16).toBeNull();
-
-    const fitQ4Kv = largestFittingQuant(LLAMA_3_1_8B, 131072, 10, Q4_K_M, QUANT_LEVELS, q4Kv);
-    expect(fitQ4Kv).not.toBeNull();
-    expect(fitQ4Kv!.bytesPerParam).toBeLessThan(Q4_K_M.bytesPerParam);
   });
 });
 
