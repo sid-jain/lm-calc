@@ -16,34 +16,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { DEVICES } from '../src/lib/devices';
-
-// Pattern table for Nvidia. Order matters — most specific first (e.g. "RTX 3090
-// Ti" before "RTX 3090"). VRAM tiebreaks ambiguous patterns by tolerating ±1024 MiB
-// of slack against nvidia-smi's reported total (drivers reserve some).
-//
-// Adding a new GPU: add a row here AND a matching entry to src/lib/devices.ts.
-// The startup sanity-check below errors out if a referenced deviceId is missing.
-const NVIDIA_PATTERNS: Array<{ pattern: RegExp; vramMib: number; deviceId: string }> = [
-  { pattern: /rtx\s*3060/, vramMib: 12288, deviceId: 'rtx-3060-12gb' },
-  { pattern: /rtx\s*3090\s*ti/, vramMib: 24576, deviceId: 'rtx-3090-ti' },
-  { pattern: /rtx\s*3090/, vramMib: 24576, deviceId: 'rtx-3090' },
-  { pattern: /rtx\s*4070\s*ti\s*super/, vramMib: 16384, deviceId: 'rtx-4070-ti-super' },
-  { pattern: /rtx\s*4070\s*ti/, vramMib: 12288, deviceId: 'rtx-4070-ti' },
-  { pattern: /rtx\s*4070/, vramMib: 12288, deviceId: 'rtx-4070' },
-  { pattern: /rtx\s*4080\s*super/, vramMib: 16384, deviceId: 'rtx-4080-super' },
-  { pattern: /rtx\s*4080/, vramMib: 16384, deviceId: 'rtx-4080' },
-  { pattern: /rtx\s*4090/, vramMib: 24576, deviceId: 'rtx-4090' },
-  { pattern: /rtx\s*5090/, vramMib: 32768, deviceId: 'rtx-5090' },
-  { pattern: /rtx\s*5080/, vramMib: 16384, deviceId: 'rtx-5080' },
-  { pattern: /rtx\s*5070\s*ti/, vramMib: 16384, deviceId: 'rtx-5070-ti' },
-  { pattern: /rtx\s*6000\s*ada/, vramMib: 49152, deviceId: 'rtx-6000-ada' },
-  { pattern: /rtx\s*a6000/, vramMib: 49152, deviceId: 'rtx-a6000' },
-  { pattern: /a100.*80/, vramMib: 81920, deviceId: 'a100-80gb' },
-  { pattern: /h100.*(sxm|hbm)/, vramMib: 81920, deviceId: 'h100-sxm' },
-  { pattern: /h100.*pcie/, vramMib: 81920, deviceId: 'h100-pcie' },
-  { pattern: /h100/, vramMib: 81920, deviceId: 'h100-sxm' }, // ambiguous → SXM is the typical cloud variant
-  { pattern: /h200/, vramMib: 144384, deviceId: 'h200-sxm' },
-];
+import { NVIDIA_PATTERNS, matchNvidia } from './lib/nvidiaMatch';
 
 // Sanity-check: every pattern must reference a real DEVICES id. Otherwise the
 // pattern table has rotted away from src/lib/devices.ts and silently mismaps.
@@ -72,19 +45,25 @@ function detectNvidia(): string | null {
   if (!raw) return null;
   const firstLine = raw.split('\n')[0];
   const [name, vramStr] = firstLine.split(',').map((s) => s.trim());
+  // Unified-memory parts (DGX Spark's GB10) report memory.total as [N/A]; those rows
+  // match on name alone, so pass NaN through rather than bailing out.
   const vramMib = Number(vramStr);
-  if (!name || !Number.isFinite(vramMib)) return null;
+  if (!name) return null;
 
-  const normalized = name.toLowerCase();
-  for (const { pattern, vramMib: expected, deviceId } of NVIDIA_PATTERNS) {
-    if (!pattern.test(normalized)) continue;
-    if (Math.abs(vramMib - expected) > 1024) continue;
-    return deviceId;
+  const result = matchNvidia(name, vramMib);
+  if (result.kind === 'match') return result.deviceId;
+  if (result.kind === 'laptop') {
+    console.error(
+      `detect-device.ts: "${name}" is a laptop GPU; its memory bandwidth differs from the desktop part. Pass --gpu-id explicitly (or a custom device) instead.`,
+    );
+    return null;
   }
   console.error(
     `detect-device.ts: nvidia-smi reports "${name}" (${vramMib} MiB) but no NVIDIA_PATTERNS row matched.`,
   );
-  console.error(`Add a row to scripts/detect-device.ts and a DEVICES entry in src/lib/devices.ts.`);
+  console.error(
+    `Add a row to scripts/lib/nvidiaMatch.ts and a DEVICES entry in src/lib/devices.ts.`,
+  );
   return null;
 }
 

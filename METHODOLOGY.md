@@ -19,6 +19,12 @@ total = weights + kv_cache + framework_overhead
 
 The displayed memory range is the point estimate scaled by **0.90× (low)** and **1.30× (high)** to reflect framework and per-tensor variability. The high band was widened from 1.20× to 1.30× after Gemma 2 9B data: large-vocab + mixed-attention models use noticeably more scratch / activation memory than the constant overhead captures. The low band was widened from 0.95× to 0.90× after Qwen3 8B data: it has _less_ overhead than the constant assumes (~0.4 GB vs the modeled 0.75 GB at small ctx), so the floor would clip otherwise. The truth is overhead is architecture-dependent and a single constant has to compromise — the wider band catches that variability.
 
+### Memory budget
+
+Memory is sold in binary units, so a "24 GB" GPU or a "16 GB" Mac holds 24 / 16 **GiB**. Estimates are decimal GB (10⁹ bytes); the budget they are compared against is the capacity converted to bytes (a 24 GiB card = 25.8 GB). Datacenter and cloud presets list what `nvidia-smi` reports rather than the marketed size — ECC on GDDR cards and HBM reserve take a slice — so a T4 shows 15 GiB, an L4 22.5 and an H100 79.6.
+
+On **Apple Silicon** the GPU can only wire part of unified memory by default (Metal's `recommendedMaxWorkingSetSize`): about ⅔ of RAM up to 36 GiB and ¾ above. The budget uses that share; `sudo sysctl iogpu.wired_limit_mb=…` raises it. Other unified-memory systems (DGX Spark, Jetson AGX Thor, Ryzen AI Max) use the RAM you enter as-is — set it to what the OS lets the GPU allocate.
+
 ## Decode speed
 
 Single-batch token generation is memory-bandwidth-bound:
