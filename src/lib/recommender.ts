@@ -1,3 +1,4 @@
+import { COMPUTE_DOMINATED_DEPTH } from './config';
 import { KV_CACHE_QUANT_LEVELS, isAutoKvQuantId, resolveKvCacheQuant } from './kvCacheQuants';
 import { decodeTokensPerSecond, estimateMemory } from './memory';
 import type { KvCacheQuant, MemoryEstimate, Model, QuantLevel, SpeedEstimate } from './types';
@@ -83,10 +84,15 @@ export function compareMatches(a: Recommendation, b: Recommendation): number {
   );
 }
 
-export function recommend(models: Model[], quants: QuantLevel[], c: Constraints): RecommendOutput {
-  const matches: Recommendation[] = [];
-  const rejected: RejectedRecommendation[] = [];
+interface SearchSpace {
+  kvCandidates: KvCacheQuant[];
+  weightCandidates: QuantLevel[];
+  belowFloor: QuantLevel[];
+}
 
+// The (weight, KV) grid Auto searches. Shared by recommend() and explainPick() so the
+// "why not chosen" table can't disagree with the pick.
+function searchSpace(quants: QuantLevel[], c: Constraints): SearchSpace {
   // Build the candidate sets for the cartesian walk.
   // - Auto KV (id 'auto' or undefined) → consider every KV quant, highest quality first.
   // - Locked KV → just that one.
@@ -101,6 +107,13 @@ export function recommend(models: Model[], quants: QuantLevel[], c: Constraints)
   const weightCandidates =
     locked.length > 0 ? locked : floorIdx >= 0 ? quants.slice(0, floorIdx + 1) : quants;
   const belowFloor = locked.length === 0 && floorIdx >= 0 ? quants.slice(floorIdx + 1) : [];
+  return { kvCandidates, weightCandidates, belowFloor };
+}
+
+export function recommend(models: Model[], quants: QuantLevel[], c: Constraints): RecommendOutput {
+  const matches: Recommendation[] = [];
+  const rejected: RejectedRecommendation[] = [];
+  const { kvCandidates, weightCandidates, belowFloor } = searchSpace(quants, c);
 
   // Lowest-joint-loss (weight, KV) combo that fits and meets minTps; speed breaks exact
   // ties. The earlier "outer KV / inner weight / first-fit" walk wrongly preferred
@@ -194,4 +207,76 @@ export function recommend(models: Model[], quants: QuantLevel[], c: Constraints)
     matches: matches.sort(compareMatches),
     rejected,
   };
+}
+
+// Why a combo Auto considered wasn't picked. A combo can both miss the budget and be too
+// slow; same_loss_slower means it met every constraint but tied on quality loss and lost
+// the speed tie-break.
+export type OptionReason =
+  | { type: 'over_budget' }
+  | { type: 'below_min_speed' }
+  | { type: 'same_loss_slower' };
+
+export interface QuantOption {
+  quant: QuantLevel;
+  kvQuant: KvCacheQuant;
+  loss: number;
+  estimate: MemoryEstimate;
+  speed: SpeedEstimate;
+  chosen: boolean;
+  /** Empty for the chosen combo. */
+  reasons: OptionReason[];
+  /** Quantized KV past COMPUTE_DOMINATED_DEPTH: dequant is compute-bound, so the
+   *  bandwidth-only tok/s is optimistic (METHODOLOGY "Decode speed limits"). */
+  speedOptimistic: boolean;
+}
+
+/**
+ * The pick plus every combo in Auto's search space at least as good on quality (joint
+ * loss ≤ the pick's), each with why it lost. Worse-quality combos are left out: their
+ * answer is always "more quality loss". A weight quant that another candidate beats on
+ * both loss and size (FP32 next to FP16) is left out too: it can never be the pick.
+ * Ordered by loss, the pick first among equals.
+ */
+export function explainPick(
+  pick: Recommendation,
+  quants: QuantLevel[],
+  c: Constraints,
+): QuantOption[] {
+  const { kvCandidates, weightCandidates } = searchSpace(quants, c);
+  const pickLoss = pick.quant.qualityLoss + pick.kvQuant.qualityLoss;
+  const dominated = (w: QuantLevel) =>
+    weightCandidates.some(
+      (o) => o !== w && o.qualityLoss <= w.qualityLoss && o.bytesPerParam < w.bytesPerParam,
+    );
+
+  const options: QuantOption[] = [];
+  for (const weight of weightCandidates) {
+    if (dominated(weight)) continue;
+    for (const kv of kvCandidates) {
+      const loss = weight.qualityLoss + kv.qualityLoss;
+      if (loss > pickLoss) continue;
+      const chosen = weight.id === pick.quant.id && kv.id === pick.kvQuant.id;
+      const estimate = estimateMemory(pick.model, weight, c.minContextLen, kv);
+      const speed = decodeTokensPerSecond(pick.model, weight, c.minContextLen, c.bandwidthGBps, kv);
+      const reasons: OptionReason[] = [];
+      if (!chosen) {
+        if (estimate.totalGB > c.ramGB) reasons.push({ type: 'over_budget' });
+        if (speed.lowTps < c.minTps) reasons.push({ type: 'below_min_speed' });
+        // Met every constraint without a lower loss than the pick: only a tie lost on speed.
+        if (reasons.length === 0) reasons.push({ type: 'same_loss_slower' });
+      }
+      options.push({
+        quant: weight,
+        kvQuant: kv,
+        loss,
+        estimate,
+        speed,
+        chosen,
+        reasons,
+        speedOptimistic: kv.id !== 'fp16' && c.minContextLen > COMPUTE_DOMINATED_DEPTH,
+      });
+    }
+  }
+  return options.sort((a, b) => a.loss - b.loss || Number(b.chosen) - Number(a.chosen));
 }

@@ -2,7 +2,9 @@ import { FIT_STYLES, fitStatus } from '../lib/fitStyle';
 import { fmtGB, fmtTpsRange } from '../lib/format';
 import { decodeTokensPerSecond } from '../lib/memory';
 import { SPEED_STYLES, speedTier } from '../lib/speedTier';
+import type { QuantOption } from '../lib/recommender';
 import type { KvCacheQuant, MemoryEstimate, Model, QuantLevel } from '../lib/types';
+import { QuantOptions } from './QuantOptions';
 import { RowShell } from './RowShell';
 
 interface Props {
@@ -15,6 +17,8 @@ interface Props {
   estimate: MemoryEstimate;
   quantLabel?: string;
   kvQuantLabel?: string;
+  /** The combos Auto weighed against this pick; computed when the row is opened. */
+  explain?: () => QuantOption[];
 }
 
 export function ModelRow({
@@ -27,6 +31,7 @@ export function ModelRow({
   estimate,
   quantLabel,
   kvQuantLabel,
+  explain,
 }: Props): JSX.Element {
   const status = fitStatus(estimate.totalGB, ramGB);
   const fit = FIT_STYLES[status];
@@ -42,6 +47,7 @@ export function ModelRow({
       contextLen={contextLen}
       estimate={estimate}
       speed={speed}
+      renderExtraDetails={explain && (() => <QuantOptions options={explain()} />)}
       badges={
         <>
           {quantLabel && (

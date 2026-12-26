@@ -15,6 +15,8 @@ interface Props {
   rightSlot: ReactNode;
   /** Render with subdued colors and lighter borders (used for rejected rows). */
   muted?: boolean;
+  /** More detail below the breakdown, built only when the row is opened. */
+  renderExtraDetails?: () => ReactNode;
 }
 
 export function RowShell({
@@ -27,6 +29,7 @@ export function RowShell({
   badges,
   rightSlot,
   muted = false,
+  renderExtraDetails,
 }: Props): JSX.Element {
   const [open, setOpen] = useState(false);
   const liBorder = muted
@@ -62,14 +65,17 @@ export function RowShell({
         <div className="shrink-0 text-right tabular-nums">{rightSlot}</div>
       </button>
       {open && (
-        <ModelDetails
-          model={model}
-          quant={quant}
-          kvQuant={kvQuant}
-          contextLen={contextLen}
-          estimate={estimate}
-          speed={speed}
-        />
+        <>
+          <ModelDetails
+            model={model}
+            quant={quant}
+            kvQuant={kvQuant}
+            contextLen={contextLen}
+            estimate={estimate}
+            speed={speed}
+          />
+          {renderExtraDetails?.()}
+        </>
       )}
     </li>
   );

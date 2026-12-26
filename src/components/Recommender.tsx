@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { QUANT_LEVELS } from '../lib/quants';
-import { recommend } from '../lib/recommender';
+import { type Constraints, explainPick, recommend } from '../lib/recommender';
 import type { Model } from '../lib/types';
 import { DeveloperFilter } from './DeveloperFilter';
 import { ModelRow } from './ModelRow';
@@ -36,20 +36,18 @@ export function Recommender({
     return Array.from(set).sort();
   }, [models]);
 
-  const { matches, rejected } = useMemo(
-    () =>
-      recommend(models, QUANT_LEVELS, {
-        ramGB,
-        minContextLen: contextLen,
-        minTps,
-        bandwidthGBps,
-        lockQuantId,
-        minQuantId,
-        kvCacheQuantId,
-        excludedDevs: new Set(excludedDevs),
-      }),
+  const constraints: Constraints = useMemo(
+    () => ({
+      ramGB,
+      minContextLen: contextLen,
+      minTps,
+      bandwidthGBps,
+      lockQuantId,
+      minQuantId,
+      kvCacheQuantId,
+      excludedDevs: new Set(excludedDevs),
+    }),
     [
-      models,
       ramGB,
       contextLen,
       minTps,
@@ -59,6 +57,10 @@ export function Recommender({
       kvCacheQuantId,
       excludedDevs,
     ],
+  );
+  const { matches, rejected } = useMemo(
+    () => recommend(models, QUANT_LEVELS, constraints),
+    [models, constraints],
   );
 
   return (
@@ -84,20 +86,24 @@ export function Recommender({
           </div>
         ) : (
           <ul>
-            {matches.map(({ model, quant: recQuant, kvQuant, estimate }) => (
-              <ModelRow
-                key={model.id}
-                model={model}
-                quant={recQuant}
-                kvQuant={kvQuant}
-                contextLen={contextLen}
-                ramGB={ramGB}
-                bandwidthGBps={bandwidthGBps}
-                estimate={estimate}
-                quantLabel={recQuant.name}
-                kvQuantLabel={kvQuant.name}
-              />
-            ))}
+            {matches.map((match) => {
+              const { model, quant: recQuant, kvQuant, estimate } = match;
+              return (
+                <ModelRow
+                  key={model.id}
+                  model={model}
+                  quant={recQuant}
+                  kvQuant={kvQuant}
+                  contextLen={contextLen}
+                  ramGB={ramGB}
+                  bandwidthGBps={bandwidthGBps}
+                  estimate={estimate}
+                  quantLabel={recQuant.name}
+                  kvQuantLabel={kvQuant.name}
+                  explain={() => explainPick(match, QUANT_LEVELS, constraints)}
+                />
+              );
+            })}
           </ul>
         )}
       </div>

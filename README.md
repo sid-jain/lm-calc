@@ -31,6 +31,17 @@ Which open-weight LLMs will actually run on your hardware, and at which quant? T
 - Decode speed range (×0.50 – ×0.92 of theoretical maximum)
 - Click to expand: full memory breakdown, architectural details, HuggingFace link
 
+**Why not a higher-quality quant?** — the expanded row lists every weight + KV combo Auto tried that was at least as good on quality as the pick, and why each lost:
+
+| Result       | Meaning                                                                                 |
+| ------------ | --------------------------------------------------------------------------------------- |
+| Too big      | Needs more memory than the budget                                                       |
+| Too slow     | Worst-case speed (context full, low end of the range) is below min speed                |
+| Tied, slower | Same joint quality loss as the pick, which is faster: speed breaks the tie              |
+| `*`          | Quantized KV above 16K context: dequant is compute-bound, so real speed is likely lower |
+
+Worse-quality combos aren't listed (their answer is always "more quality loss"), nor is FP32, which FP16 matches on quality at half the size. The table is hidden when nothing beat or tied the pick.
+
 **Quant floor** — below Q4 quality falls off a cliff (`Q3_K_M` ≈ 0.15 loss, `Q2_K` ≈ 0.4, vs 0.04 for `Q4_K_M`), and with biggest-first ranking those heavily quantized models would top the list, so Auto stops at `Q4_K_M` unless you lower **Lowest allowed**.
 
 **Filtered-out models** — listed below the matches. Each filtered model shows all reasons that apply:
