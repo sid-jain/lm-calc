@@ -1,9 +1,10 @@
 // Default profile values
 export const DEFAULT_RAM = 16;
-export const DEFAULT_CTX = 8192;
+export const DEFAULT_CTX = 32768;
 export const DEFAULT_QUANT_ID = 'q4_k_m';
-// M4 ships with 16 GB (the M3 Pro never did: 18/36 GB), so the default pair is a real Mac.
-export const DEFAULT_DEVICE_ID = 'apple-m4';
+// The entry-level M5 Macs (MacBook Air / Pro) ship with 16 GB, so the default pair is a
+// real, current Mac.
+export const DEFAULT_DEVICE_ID = 'apple-m5';
 export const DEFAULT_BW = 150;
 
 // Memory bucket thresholds (as a fraction of ramGB).
@@ -13,7 +14,9 @@ export const DEFAULT_BW = 150;
 export const BUCKET_FITS_THRESHOLD = 0.9;
 
 // Default recommender constraints
-export const DEFAULT_MIN_TPS = 10;
+// Checked against the pessimistic end of the range at a full context window, so a 15
+// floor still means ~25 tok/s typical: comfortable, not merely tolerable.
+export const DEFAULT_MIN_TPS = 15;
 // Lowest weight quant the recommender may pick on Auto. Below Q4 quality drops off a
 // cliff (Q3_K_M loses ~0.15, Q2_K ~0.4 vs ~0.04 for Q4_K_M), and with biggest-first
 // ranking those heavily-quantized models would otherwise top the list.

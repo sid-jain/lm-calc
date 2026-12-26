@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import { DEFAULT_DEVICE_ID } from './config';
 import {
   CATEGORY_LABELS,
   CUSTOM_DEVICE_ID,
@@ -59,5 +60,14 @@ describe('memory budget', () => {
   test('system RAM and custom devices use all of it', () => {
     expect(usableMemoryGB({ category: 'system' }, 64)).toBeCloseTo(gibToGB(64), 9);
     expect(usableMemoryGB({ category: 'custom' }, 64)).toBeCloseTo(gibToGB(64), 9);
+  });
+});
+
+describe('default device', () => {
+  // App.tsx dereferences this lookup with `!`, so a typo would crash at runtime.
+  test('is the entry-level Apple M5 preset', () => {
+    const d = DEVICES.find((x) => x.id === DEFAULT_DEVICE_ID);
+    expect(d?.id).toBe('apple-m5');
+    expect(d?.category).toBe('apple');
   });
 });

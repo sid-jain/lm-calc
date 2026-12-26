@@ -44,6 +44,7 @@ The bandwidth-only formula assumes that once bytes arrive at the compute units, 
 - Q8_0 / Q4_0 KV stores values in 32-element blocks with an FP16 scale. Every read must dequantize: read int8/int4 → multiply by scale → cast to fp16 → use. That adds compute per byte, not modelled by the formula.
 - At low depth this is invisible because weights dominate the byte count. Once KV bytes overtake weight bytes (depth ≳16K on a typical decoder), the dequant compute on the K/V tensors becomes the bottleneck instead of the bandwidth that delivered them.
 - On low-bandwidth GPUs this hits earlier. RTX 3060 + Llama 3.1 8B + Q4_0 KV at depth 32K already runs at ~0.43 of the bandwidth-bound prediction; depth 130K runs at ~0.25.
+- The calculator's rows don't flag this yet. Above 16K context, treat the tok/s of a row with a `Q8_0` or `Q4_0` KV badge as optimistic: it may miss **Min speed** in practice (at the 32K default on a 16 GiB M5, most such rows have a low end only just above the 15 tok/s cutoff). The Charts view shades this region.
 
 The regression test in [src/lib/measurements.test.ts](src/lib/measurements.test.ts) skips the speed-band assertion when `kv_quant != fp16 AND depth > 16K` for this reason. The data is still committed in the fixtures — just not used to assert the calculator's bands. A future improvement to the formula would take `min(bandwidth_bound, compute_bound)`, with the compute term including dequant + attention FLOPS.
 
