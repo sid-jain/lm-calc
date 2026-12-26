@@ -7,6 +7,9 @@ import { KV_CACHE_QUANT_LEVELS, isAutoKvQuantId } from './kvCacheQuants';
 import { models } from './loadModels';
 import { QUANT_LEVELS, isAutoQuantId } from './quants';
 
+// The min speed default before 0.11; calculator URLs from then omit minTps at this value.
+const LEGACY_DEFAULT_MIN_TPS = 10;
+
 export function serialize(state: AppState): URLSearchParams {
   const p = new URLSearchParams();
 
@@ -30,10 +33,11 @@ export function serialize(state: AppState): URLSearchParams {
       p.set('bw', String(state.profile.customBandwidthGBps));
     }
 
-    // Recommend state — omit defaults to keep URLs clean.
-    if (state.recommend.minTps !== INITIAL_STATE.recommend.minTps) {
-      p.set('minTps', String(state.recommend.minTps));
-    }
+    // Min speed is always written too: it was once omitted at its default, so when the
+    // default moved from 10 to 15 every bookmark silently changed meaning.
+    p.set('minTps', String(state.recommend.minTps));
+
+    // Other recommend state — omit defaults to keep URLs clean.
     if (state.recommend.minQuantId !== INITIAL_STATE.recommend.minQuantId) {
       p.set('minq', state.recommend.minQuantId);
     }
@@ -102,7 +106,12 @@ export function deserialize(params: URLSearchParams): Partial<AppState> {
 
   const recommend: Partial<RecommendState> = {};
   const rawMinTps = params.get('minTps');
-  if (rawMinTps !== null && rawMinTps.trim() !== '') {
+  if (rawMinTps === null && params.has('ctx')) {
+    // Every calculator URL since minTps existed (v0.5) carries ctx; ram was left out on
+    // fixed-VRAM GPUs before v0.10. One without minTps was written while minTps was
+    // omitted at its old default of 10: keep the list the link was shared with.
+    recommend.minTps = LEGACY_DEFAULT_MIN_TPS;
+  } else if (rawMinTps !== null && rawMinTps.trim() !== '') {
     const minTps = Number(rawMinTps);
     if (Number.isFinite(minTps) && minTps >= 0) {
       recommend.minTps = clamp(Math.round(minTps), 0, MIN_TPS_MAX);

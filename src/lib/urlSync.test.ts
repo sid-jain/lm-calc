@@ -30,7 +30,7 @@ describe('urlSync — round-trip', () => {
       ...INITIAL_STATE,
       profile: {
         ramGB: 64,
-        contextLen: 32768,
+        contextLen: 65536, // not the default, so a dropped ctx would fail
         quantId: 'q6_k',
         kvCacheQuantId: 'q8_0',
         deviceId: 'ddr5-dual',
@@ -39,7 +39,7 @@ describe('urlSync — round-trip', () => {
     };
     const result = roundTrip(state);
     expect(result.profile.ramGB).toBe(64);
-    expect(result.profile.contextLen).toBe(32768);
+    expect(result.profile.contextLen).toBe(65536);
     expect(result.profile.quantId).toBe('q6_k');
     expect(result.profile.kvCacheQuantId).toBe('q8_0');
     expect(result.profile.deviceId).toBe('ddr5-dual');
@@ -100,10 +100,10 @@ describe('urlSync — round-trip', () => {
   test('recommend excludedDevs round-trip', () => {
     const state: AppState = {
       ...INITIAL_STATE,
-      recommend: { ...INITIAL_STATE.recommend, minTps: 15, excludedDevs: ['Meta', 'Google'] },
+      recommend: { ...INITIAL_STATE.recommend, minTps: 20, excludedDevs: ['Meta', 'Google'] },
     };
     const result = roundTrip(state);
-    expect(result.recommend.minTps).toBe(15);
+    expect(result.recommend.minTps).toBe(20);
     expect(result.recommend.excludedDevs).toEqual(expect.arrayContaining(['Meta', 'Google']));
     expect(result.recommend.excludedDevs).toHaveLength(2);
   });
@@ -112,8 +112,21 @@ describe('urlSync — round-trip', () => {
     expect(serialize(INITIAL_STATE).get('excl')).toBeNull();
   });
 
-  test('minTps default is omitted from URL', () => {
-    expect(serialize(INITIAL_STATE).get('minTps')).toBeNull();
+  test('minTps is written even at its default, so bookmarks survive default changes', () => {
+    expect(serialize(INITIAL_STATE).get('minTps')).toBe(String(INITIAL_STATE.recommend.minTps));
+  });
+
+  test('a calculator URL without minTps predates that and means the old default, 10', () => {
+    const st = deserialize(new URLSearchParams('ram=16&ctx=8192&device=apple-m4'));
+    expect(st.recommend?.minTps).toBe(10);
+    // Before v0.10, GPU URLs had no ram.
+    const gpu = deserialize(new URLSearchParams('ctx=8192&quant=q4_k_m&device=rtx-4090'));
+    expect(gpu.recommend?.minTps).toBe(10);
+  });
+
+  test('a URL with no profile (e.g. bare / or ?view=charts) keeps the current default', () => {
+    expect(deserialize(new URLSearchParams('')).recommend?.minTps).toBeUndefined();
+    expect(deserialize(new URLSearchParams('view=charts')).recommend?.minTps).toBeUndefined();
   });
 
   test('non-default minTps round-trips', () => {

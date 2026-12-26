@@ -129,3 +129,16 @@ describe('appState reducer — quant floor', () => {
     expect(st.recommend.minQuantId).toBe('q2_k');
   });
 });
+
+describe('appState — calculator defaults', () => {
+  test('defaults: Apple M5, 16 GiB, 32K context, 15 tok/s, Auto weight and KV quants', () => {
+    expect(INITIAL_STATE.profile).toMatchObject({
+      deviceId: 'apple-m5',
+      ramGB: 16,
+      contextLen: 32768,
+      quantId: 'auto',
+      kvCacheQuantId: 'auto',
+    });
+    expect(INITIAL_STATE.recommend.minTps).toBe(15);
+  });
+});
