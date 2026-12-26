@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'vitest';
 import { QUANT_LEVELS } from './quants';
-import { compareMatches, recommend, type Recommendation } from './recommender';
+import {
+  type Constraints,
+  compareMatches,
+  explainPick,
+  recommend,
+  type Recommendation,
+} from './recommender';
 import { KV_CACHE_QUANT_LEVELS } from './kvCacheQuants';
 import { decodeTokensPerSecond, estimateMemory } from './memory';
 import type { Model } from './types';
@@ -632,5 +638,105 @@ describe('recommend — quant floor', () => {
     expect(filtered.rejected[0].hardwareReasons.map((r) => r.type)).not.toContain(
       'fits_below_floor',
     );
+  });
+});
+
+describe('explainPick — why the other combos lost', () => {
+  const C: Constraints = {
+    ramGB: 64,
+    minContextLen: 32768,
+    minTps: 0,
+    bandwidthGBps: 100,
+    lockQuantId: null,
+    minQuantId: 'q4_k_m',
+    kvCacheQuantId: 'auto',
+    excludedDevs: new Set<string>(),
+  };
+  const q = (id: string) => QUANT_LEVELS.find((x) => x.id === id)!;
+  const kvq = (id: string) => KV_CACHE_QUANT_LEVELS.find((x) => x.id === id)!;
+  const tps = (w: string, kv: string, ctx = C.minContextLen) =>
+    decodeTokensPerSecond(LLAMA_3_1_8B, q(w), ctx, C.bandwidthGBps, kvq(kv)).lowTps;
+  const mem = (w: string, kv: string) =>
+    estimateMemory(LLAMA_3_1_8B, q(w), C.minContextLen, kvq(kv)).totalGB;
+  const explain = (c: Constraints) => {
+    const pick = recommend([LLAMA_3_1_8B], QUANT_LEVELS, c).matches[0];
+    return { pick, options: explainPick(pick, QUANT_LEVELS, c) };
+  };
+  const key = (o: { quant: { id: string }; kvQuant: { id: string } }) =>
+    `${o.quant.id}/${o.kvQuant.id}`;
+
+  // Between FP16/Q8_0 (too big) and Q8_0/FP16 (fits): forces a real choice.
+  const budget = (mem('fp16', 'q8_0') + mem('q8_0', 'fp16')) / 2;
+
+  test('marks exactly the pick, lists only combos at least as good, best first', () => {
+    const c = { ...C, ramGB: budget };
+    const { pick, options } = explain(c);
+    expect(options.filter((o) => o.chosen).map(key)).toEqual([
+      key({ quant: pick.quant, kvQuant: pick.kvQuant }),
+    ]);
+    const pickLoss = pick.quant.qualityLoss + pick.kvQuant.qualityLoss;
+    for (const o of options) expect(o.loss).toBeLessThanOrEqual(pickLoss);
+    expect(options.map((o) => o.loss)).toEqual(
+      [...options.map((o) => o.loss)].sort((a, b) => a - b),
+    );
+    expect(options.length).toBeGreaterThan(1);
+  });
+
+  test('each reason matches the constraint it names', () => {
+    const c = { ...C, ramGB: budget, minTps: tps('q8_0', 'fp16') + 0.01 };
+    const { options } = explain(c);
+    for (const o of options.filter((x) => !x.chosen)) {
+      const types = o.reasons.map((r) => r.type);
+      expect(types.includes('over_budget')).toBe(o.estimate.totalGB > c.ramGB);
+      expect(types.includes('below_min_speed')).toBe(o.speed.lowTps < c.minTps);
+      expect(o.reasons.length).toBeGreaterThan(0);
+    }
+    // FP16 weights + FP16 KV: over budget and too slow at once.
+    const fp16 = options.find((o) => key(o) === 'fp16/fp16')!;
+    expect(fp16.reasons.map((r) => r.type)).toEqual(['over_budget', 'below_min_speed']);
+  });
+
+  test('a tie on quality loss that meets every constraint is reported as lost on speed', () => {
+    // Q6_K/FP16 and Q8_0/Q8_0 both cost 0.010. Set min speed just above every lower-loss
+    // combo, so only the two tied combos qualify and the faster one wins.
+    const better = [
+      ['fp16', 'fp16'],
+      ['fp16', 'q8_0'],
+      ['q8_0', 'fp16'],
+    ] as const;
+    const minTps = Math.max(...better.map(([w, kv]) => tps(w, kv))) + 0.01;
+    expect(tps('q6_k', 'fp16')).toBeGreaterThanOrEqual(minTps);
+    expect(tps('q8_0', 'q8_0')).toBeGreaterThanOrEqual(minTps);
+    const { options } = explain({ ...C, minTps });
+    const tied = options.filter((o) => o.loss === options.find((x) => x.chosen)!.loss);
+    expect(tied).toHaveLength(2);
+    expect(tied[0].chosen).toBe(true);
+    expect(tied[1].reasons).toEqual([{ type: 'same_loss_slower' }]);
+    expect(tied[1].speed.lowTps).toBeLessThanOrEqual(tied[0].speed.lowTps);
+  });
+
+  test('FP32 is left out under Auto (FP16 matches it on quality at half the size), but a locked FP32 is kept as the pick', () => {
+    expect(explain(C).options.some((o) => o.quant.id === 'fp32')).toBe(false);
+    const locked = explain({ ...C, lockQuantId: 'fp32' }).options;
+    expect(locked.find((o) => o.chosen)?.quant.id).toBe('fp32');
+  });
+
+  test('locked quants stay locked: only the free axis varies', () => {
+    const w = explain({ ...C, ramGB: budget, lockQuantId: 'q8_0' }).options;
+    expect(new Set(w.map((o) => o.quant.id))).toEqual(new Set(['q8_0']));
+    const kv = explain({ ...C, ramGB: budget, kvCacheQuantId: 'q8_0' }).options;
+    expect(new Set(kv.map((o) => o.kvQuant.id))).toEqual(new Set(['q8_0']));
+  });
+
+  test('quantized KV speed is flagged as optimistic only past the compute-bound depth', () => {
+    const at32k = explain({ ...C, ramGB: budget }).options;
+    expect(new Set(at32k.map((o) => o.kvQuant.id))).toEqual(new Set(['fp16', 'q8_0']));
+    for (const o of at32k) expect(o.speedOptimistic).toBe(o.kvQuant.id !== 'fp16');
+    // At exactly 16K it's still bandwidth-bound: the flag is strictly "above 16K".
+    for (const ctx of [8192, 16384]) {
+      const opts = explain({ ...C, minContextLen: ctx, kvCacheQuantId: 'q8_0' }).options;
+      expect(opts.length).toBeGreaterThan(0);
+      expect(opts.every((o) => o.kvQuant.id === 'q8_0' && !o.speedOptimistic)).toBe(true);
+    }
   });
 });
