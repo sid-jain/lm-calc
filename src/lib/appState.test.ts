@@ -121,3 +121,11 @@ describe('appState reducer — HYDRATE keeps the chart series across Back/Forwar
     expect(back.series).toEqual([]);
   });
 });
+
+describe('appState reducer — quant floor', () => {
+  test('defaults to Q4_K_M and SET_MIN_QUANT replaces it', () => {
+    expect(INITIAL_STATE.recommend.minQuantId).toBe('q4_k_m');
+    const st = reducer(INITIAL_STATE, { type: 'SET_MIN_QUANT', quantId: 'q2_k' });
+    expect(st.recommend.minQuantId).toBe('q2_k');
+  });
+});

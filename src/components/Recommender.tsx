@@ -12,6 +12,7 @@ interface Props {
   contextLen: number;
   bandwidthGBps: number;
   lockQuantId: string | null;
+  minQuantId: string;
   kvCacheQuantId: string;
   minTps: number;
   excludedDevs: string[];
@@ -24,6 +25,7 @@ export function Recommender({
   contextLen,
   bandwidthGBps,
   lockQuantId,
+  minQuantId,
   kvCacheQuantId,
   minTps,
   excludedDevs,
@@ -42,10 +44,21 @@ export function Recommender({
         minTps,
         bandwidthGBps,
         lockQuantId,
+        minQuantId,
         kvCacheQuantId,
         excludedDevs: new Set(excludedDevs),
       }),
-    [models, ramGB, contextLen, minTps, bandwidthGBps, lockQuantId, kvCacheQuantId, excludedDevs],
+    [
+      models,
+      ramGB,
+      contextLen,
+      minTps,
+      bandwidthGBps,
+      lockQuantId,
+      minQuantId,
+      kvCacheQuantId,
+      excludedDevs,
+    ],
   );
 
   return (
@@ -101,8 +114,6 @@ export function Recommender({
                 {...r}
                 contextLen={contextLen}
                 bandwidthGBps={bandwidthGBps}
-                lockQuantId={lockQuantId}
-                kvCacheQuantId={kvCacheQuantId}
               />
             ))}
           </ul>

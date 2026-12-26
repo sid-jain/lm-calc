@@ -12,15 +12,15 @@ Which open-weight LLMs will actually run on your hardware, and at which quant? T
 
 ### Constraints (inputs)
 
-| Control            | What it sets                                                                                                                                                     |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Memory**         | RAM in GiB as sold (fixed by GPU presets); converted to bytes, and capped to the GPU-usable share (~⅔–¾) on Apple Silicon                                        |
-| **Context length** | Required token context; models that don't support it are filtered out                                                                                            |
-| **Min speed**      | Minimum acceptable decode rate (tok/s); models that can't reach it are filtered out                                                                              |
-| **Weight quant**   | _Recommend best quant_ (default) lets the engine pick; selecting a specific quant locks every result to that quant                                               |
-| **KV cache quant** | _Recommend best KV cache quant_ (default) enumerates every (weight, KV) pair and picks the lowest joint quality loss; selecting a specific value locks every row |
-| **Device**         | Sets memory bandwidth used for speed estimation; pick from common Apple, Nvidia, AMD, Intel, and DDR presets or enter a custom GB/s value                        |
-| **Developers**     | Pill filter to include or exclude specific model families                                                                                                        |
+| Control            | What it sets                                                                                                                                                               |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Memory**         | RAM in GiB as sold (fixed by GPU presets); converted to bytes, and capped to the GPU-usable share (~⅔–¾) on Apple Silicon                                                  |
+| **Context length** | Required token context; models that don't support it are filtered out                                                                                                      |
+| **Min speed**      | Minimum acceptable decode rate (tok/s); models that can't reach it are filtered out                                                                                        |
+| **Weight quant**   | _Recommend best quant_ (default) lets the engine pick, no lower than **Lowest allowed** (`Q4_K_M` by default); selecting a specific quant locks every result to that quant |
+| **KV cache quant** | _Recommend best KV cache quant_ (default) enumerates every (weight, KV) pair and picks the lowest joint quality loss; selecting a specific value locks every row           |
+| **Device**         | Sets memory bandwidth used for speed estimation; pick from common Apple, Nvidia, AMD, Intel, and DDR presets or enter a custom GB/s value                                  |
+| **Developers**     | Pill filter to include or exclude specific model families                                                                                                                  |
 
 ### Results (outputs)
 
@@ -31,14 +31,17 @@ Which open-weight LLMs will actually run on your hardware, and at which quant? T
 - Decode speed range (×0.50 – ×0.92 of theoretical maximum)
 - Click to expand: full memory breakdown, architectural details, HuggingFace link
 
+**Quant floor** — below Q4 quality falls off a cliff (`Q3_K_M` ≈ 0.15 loss, `Q2_K` ≈ 0.4, vs 0.04 for `Q4_K_M`), and with biggest-first ranking those heavily quantized models would top the list, so Auto stops at `Q4_K_M` unless you lower **Lowest allowed**.
+
 **Filtered-out models** — listed below the matches. Each filtered model shows all reasons that apply:
 
-| Reason       | Meaning                                                                     |
-| ------------ | --------------------------------------------------------------------------- |
-| Needs ≥X GB  | Even the lowest quant (with the lowest KV quant) exceeds your memory budget |
-| Max Y tok/s  | Fits in RAM (or would, if budget were larger) but can't reach min speed     |
-| Max ZK ctx   | Model's maximum context is below your required context length               |
-| Dev excluded | Filtered out by your developer selection                                    |
+| Reason       | Meaning                                                                                                 |
+| ------------ | ------------------------------------------------------------------------------------------------------- |
+| Needs ≥X GB  | Even the lowest allowed quant (with the lowest KV quant) exceeds your memory budget                     |
+| Max Y tok/s  | Fits in RAM (or would, if budget were larger) but can't reach min speed                                 |
+| Max ZK ctx   | Model's maximum context is below your required context length                                           |
+| Dev excluded | Filtered out by your developer selection                                                                |
+| Works at Qx  | Would match (fit and meet min speed) at a quant below **Lowest allowed**; lower the floor to include it |
 
 RAM and speed failures are computed independently: a model can show both if it's too large _and_ too slow on your bandwidth.
 

@@ -208,6 +208,8 @@ export function App(): JSX.Element {
               device={device}
               customBandwidthGBps={profile.customBandwidthGBps}
               minTps={recommend.minTps}
+              minQuantId={recommend.minQuantId}
+              onMinQuant={(id) => dispatch({ type: 'SET_MIN_QUANT', quantId: id })}
               onRamGB={(v) => dispatch({ type: 'SET_RAM', ramGB: v })}
               onContextLen={(v) => dispatch({ type: 'SET_CONTEXT', contextLen: v })}
               onQuant={(q) => dispatch({ type: 'SET_QUANT', quantId: q.id })}
@@ -232,6 +234,7 @@ export function App(): JSX.Element {
                 contextLen={profile.contextLen}
                 bandwidthGBps={bandwidthGBps}
                 lockQuantId={isAutoQuant ? null : resolvedQuant.id}
+                minQuantId={recommend.minQuantId}
                 kvCacheQuantId={profile.kvCacheQuantId}
                 minTps={recommend.minTps}
                 excludedDevs={recommend.excludedDevs}

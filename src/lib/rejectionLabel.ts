@@ -1,4 +1,5 @@
 import { formatContext } from './contextSnaps';
+import { QUANT_LEVELS } from './quants';
 import type { RejectionReason } from './recommender';
 
 export function rejectionLabel(reason: RejectionReason): string {
@@ -13,5 +14,8 @@ export function rejectionLabel(reason: RejectionReason): string {
       return `Max ${formatContext(reason.maxContext)} ctx`;
     case 'excluded_dev':
       return 'Dev excluded';
+    case 'fits_below_floor':
+      // "Works", not "Fits": the failure may be speed alone (it already fits in memory).
+      return `Works at ${QUANT_LEVELS.find((q) => q.id === reason.fitsQuantId)?.name ?? reason.fitsQuantId}`;
   }
 }

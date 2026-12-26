@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { QUANT_LEVELS } from './quants';
 import { compareMatches, recommend, type Recommendation } from './recommender';
 import { KV_CACHE_QUANT_LEVELS } from './kvCacheQuants';
+import { decodeTokensPerSecond, estimateMemory } from './memory';
 import type { Model } from './types';
 
 const LLAMA_3_1_8B: Model = {
@@ -508,5 +509,128 @@ describe('recommend — rejection reasons', () => {
     const hwTypes = rejected[0].hardwareReasons.map((r) => r.type);
     expect(hwTypes).toContain('no_quant_fits_ram');
     expect(hwTypes).toContain('too_slow');
+  });
+});
+
+describe('recommend — quant floor', () => {
+  // Llama 3.1 8B at 8K: Q4_K_M weights ≈ 4.85 GB, Q3_K_M ≈ 3.9 GB. A 6 GB budget fits
+  // Q4_K_M + KV; 5 GB only fits below Q4.
+  const base = {
+    minContextLen: 8192,
+    minTps: 0,
+    bandwidthGBps: 200,
+    lockQuantId: null,
+    kvCacheQuantId: 'auto',
+    excludedDevs: new Set<string>(),
+  };
+  const q3 = QUANT_LEVELS.find((q) => q.id === 'q3_k_m')!;
+  const tight = (() => {
+    // Budget between the Q3_K_M and Q4_K_M cheapest-KV totals.
+    const q4 = QUANT_LEVELS.find((q) => q.id === 'q4_k_m')!;
+    const kv = KV_CACHE_QUANT_LEVELS[KV_CACHE_QUANT_LEVELS.length - 1];
+    const at = (w: typeof q4) => estimateMemory(LLAMA_3_1_8B, w, 8192, kv).totalGB;
+    return (at(q3) + at(q4)) / 2;
+  })();
+
+  test('Auto never picks below the floor (without it, the same budget picks Q3_K_M)', () => {
+    const noFloor = recommend([LLAMA_3_1_8B], QUANT_LEVELS, {
+      ...base,
+      ramGB: tight,
+      minQuantId: null,
+    });
+    expect(noFloor.matches[0].quant.id).toBe('q3_k_m');
+    const floored = recommend([LLAMA_3_1_8B], QUANT_LEVELS, {
+      ...base,
+      ramGB: tight,
+      minQuantId: 'q4_k_m',
+    });
+    expect(floored.matches).toHaveLength(0);
+  });
+
+  test('speed-only failure at the floor gets the hint too', () => {
+    // Plenty of memory; bandwidth set so Q4_K_M misses minTps but Q2_K makes it.
+    const q4 = QUANT_LEVELS.find((q) => q.id === 'q4_k_m')!;
+    const q2 = QUANT_LEVELS.find((q) => q.id === 'q2_k')!;
+    const kv = KV_CACHE_QUANT_LEVELS[KV_CACHE_QUANT_LEVELS.length - 1];
+    const bw = 100;
+    const tpsAt = (w: typeof q4) => decodeTokensPerSecond(LLAMA_3_1_8B, w, 8192, bw, kv).lowTps;
+    const minTps = (tpsAt(q4) + tpsAt(q2)) / 2;
+    const { matches, rejected } = recommend([LLAMA_3_1_8B], QUANT_LEVELS, {
+      ...base,
+      ramGB: 64,
+      bandwidthGBps: bw,
+      minTps,
+      minQuantId: 'q4_k_m',
+    });
+    expect(matches).toHaveLength(0);
+    const types = rejected[0].hardwareReasons.map((r) => r.type);
+    expect(types).toEqual(['too_slow', 'fits_below_floor']);
+  });
+
+  test('a locked weight quant gives no floor hint, and a locked KV quant is the probed KV', () => {
+    const { rejected } = recommend([LLAMA_3_1_8B], QUANT_LEVELS, {
+      ...base,
+      ramGB: tight,
+      lockQuantId: 'q4_k_m',
+      kvCacheQuantId: 'q8_0',
+      minQuantId: 'q4_k_m',
+    });
+    expect(rejected[0].hardwareReasons.map((r) => r.type)).not.toContain('fits_below_floor');
+    expect(rejected[0].probedQuant.id).toBe('q4_k_m');
+    expect(rejected[0].probedKv.id).toBe('q8_0');
+  });
+
+  test('a model that only fits below the floor is rejected with a "works at" hint', () => {
+    const { matches, rejected } = recommend([LLAMA_3_1_8B], QUANT_LEVELS, {
+      ...base,
+      ramGB: tight,
+      minQuantId: 'q4_k_m',
+    });
+    expect(matches).toHaveLength(0);
+    const types = rejected[0].hardwareReasons.map((r) => r.type);
+    expect(types).toContain('no_quant_fits_ram');
+    expect(rejected[0].hardwareReasons).toContainEqual({
+      type: 'fits_below_floor',
+      fitsQuantId: 'q3_k_m',
+    });
+    // Details are probed at the floor, matching "Needs ≥X GB".
+    expect(rejected[0].probedQuant.id).toBe('q4_k_m');
+  });
+
+  test('lowering the floor brings it back', () => {
+    const { matches } = recommend([LLAMA_3_1_8B], QUANT_LEVELS, {
+      ...base,
+      ramGB: tight,
+      minQuantId: 'q3_k_m',
+    });
+    expect(matches[0].quant.id).toBe('q3_k_m');
+  });
+
+  test('a locked weight quant overrides the floor', () => {
+    const { matches } = recommend([LLAMA_3_1_8B], QUANT_LEVELS, {
+      ...base,
+      ramGB: 64,
+      lockQuantId: 'q2_k',
+      minQuantId: 'q4_k_m',
+    });
+    expect(matches[0].quant.id).toBe('q2_k');
+  });
+
+  test('no hint when even the cheapest quant fails, or when a filter rejects it', () => {
+    const none = recommend([LLAMA_3_1_8B], QUANT_LEVELS, {
+      ...base,
+      ramGB: 1,
+      minQuantId: 'q4_k_m',
+    });
+    expect(none.rejected[0].hardwareReasons.map((r) => r.type)).not.toContain('fits_below_floor');
+    const filtered = recommend([LLAMA_3_1_8B], QUANT_LEVELS, {
+      ...base,
+      ramGB: tight,
+      minQuantId: 'q4_k_m',
+      excludedDevs: new Set([LLAMA_3_1_8B.developer]),
+    });
+    expect(filtered.rejected[0].hardwareReasons.map((r) => r.type)).not.toContain(
+      'fits_below_floor',
+    );
   });
 });
