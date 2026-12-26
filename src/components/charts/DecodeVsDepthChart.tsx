@@ -1,10 +1,16 @@
 import { useMemo } from 'react';
 import type { Series } from '../../lib/appState';
-import { findSamples } from '../../data/measurements';
 import { decodeTokensPerSecond } from '../../lib/memory';
 import { Axis, DataPoint } from './chartPrimitives';
 import {
+  COMPUTE_DOMINATED_DEPTH,
   bandPath,
+  chartSize,
+  computeBoundLabel,
+  decodeLineTps,
+  decodeScatter,
+  decodeYDomainMax,
+  describeSeries,
   fmtCtx,
   linearScale,
   logScale,
@@ -13,31 +19,57 @@ import {
   powerOfTwoTicks,
   resolveSeries,
   seriesColor,
+  seriesSamples,
+  seriesSlot,
+  showsComputeBoundShade,
+  thinTicks,
+  yAxisMarginLeft,
+  yTickFormatter,
 } from './chartScales';
-
-// Above this depth, KV-dequant compute starts to dominate the bandwidth-bound
-// formula's prediction. Matches `COMPUTE_DOMINATED_DEPTH` in the regression
-// test (src/lib/measurements.test.ts:62) and the discussion in METHODOLOGY.md
-// "Decode speed limits". The chart shades this region so users see why the
-// prediction diverges from measurements at large depth.
-const COMPUTE_DOMINATED_DEPTH = 16384;
+import { useContainerWidth } from './useContainerWidth';
 
 const CURVE_SAMPLES = 30;
 const MIN_DEPTH = 512;
+const MIN_X_TICK_SPACING_PX = 34;
 
 export interface DecodeVsDepthChartProps {
   series: Series[];
+  // Fixed size override; by default the chart lays out in real pixels at the
+  // container's measured width so 10px text stays 10px on a phone.
   width?: number;
   height?: number;
 }
 
-export function DecodeVsDepthChart({
+export function DecodeVsDepthChart(props: DecodeVsDepthChartProps): JSX.Element {
+  const [ref, containerWidth] = useContainerWidth<HTMLDivElement>();
+  const auto = chartSize(props.width ?? containerWidth);
+  const width = props.width ?? auto.width;
+  const height = props.height ?? auto.height;
+  return (
+    <div ref={ref} className="w-full">
+      <DecodeVsDepthSvg series={props.series} width={width} height={height} />
+    </div>
+  );
+}
+
+function DecodeVsDepthSvg({
   series,
-  width = 720,
-  height = 320,
-}: DecodeVsDepthChartProps): JSX.Element {
+  width,
+  height,
+}: {
+  series: Series[];
+  width: number;
+  height: number;
+}): JSX.Element {
+  // Colour slot per series, fixed at add time (see Series.colorSlot).
   const resolved = useMemo(
-    () => series.map(resolveSeries).filter((r): r is NonNullable<typeof r> => r !== null),
+    () =>
+      series
+        .map((s, i) => {
+          const r = resolveSeries(s);
+          return r ? { ...r, slot: seriesSlot(s, i) } : null;
+        })
+        .filter((r): r is NonNullable<typeof r> => r !== null),
     [series],
   );
 
@@ -69,23 +101,15 @@ export function DecodeVsDepthChart({
     });
   }, [resolved, xMin]);
 
-  // y-domain: cap at the max prediction (theoretical or band high) and any
-  // measured tg_tok_s, plus headroom.
-  const yMaxCandidates: number[] = [];
-  for (const c of curves) yMaxCandidates.push(c.points[0].highTps);
-  for (const r of resolved) {
-    for (const s of findSamples({
-      modelId: r.series.modelId,
-      gpuId: r.series.gpuId,
-      weightQuantId: r.series.weightQuantId,
-    })) {
-      if (s.kv_quant_id !== r.kvQuant.id) continue;
-      if (typeof s.tg_tok_s === 'number') yMaxCandidates.push(s.tg_tok_s);
-    }
-  }
-  const yMax = Math.max(...yMaxCandidates, 1) * 1.15;
+  // y-domain: cap at the max prediction (band high at the shallowest depth)
+  // and each series' own (KV-matched) measured tg_tok_s, plus headroom.
+  const yMax = decodeYDomainMax(
+    curves.map((c) => ({ resolved: c.resolved, predictedHighTps: c.points[0].highTps })),
+  );
+  const yTicks = niceLinearTicks(0, yMax, 5);
+  const yFormat = yTickFormatter(yTicks, 'tok/s');
 
-  const margin = { top: 16, right: 16, bottom: 32, left: 44 };
+  const margin = { top: 16, right: 16, bottom: 32, left: yAxisMarginLeft(yTicks.map(yFormat)) };
   const xScale = logScale([xMin, xMax], [margin.left, width - margin.right]);
   const yScale = linearScale([0, yMax], [height - margin.bottom, margin.top]);
   const plotWidth = width - margin.left - margin.right;
@@ -93,21 +117,29 @@ export function DecodeVsDepthChart({
   const xAxisY = height - margin.bottom;
   const yAxisX = margin.left;
 
-  const xTicks = powerOfTwoTicks(xMin, xMax);
-  const yTicks = niceLinearTicks(0, yMax, 5);
+  const xTicks = thinTicks(powerOfTwoTicks(xMin, xMax), xScale, MIN_X_TICK_SPACING_PX);
 
   const showBand = curves.length === 1;
 
-  // Compute-bound region — only render when its left edge is inside the plot.
+  // Compute-bound region — METHODOLOGY.md "Decode speed limits": only
+  // quantized KV pays the dequant cost, so shade only when a non-FP16-KV series
+  // reaches past COMPUTE_DOMINATED_DEPTH (which also puts the region's left
+  // edge inside the plot).
   const computeBoundLeft = xScale(Math.max(COMPUTE_DOMINATED_DEPTH, xMin));
-  const showComputeBoundShade = COMPUTE_DOMINATED_DEPTH < xMax;
+  const computeBoundRight = width - margin.right;
+  const showComputeBoundShade = showsComputeBoundShade(resolved);
+  // Label sits left-anchored inside the shade: full text, short text, or none
+  // when even the short form would spill into the unshaded area.
+  const computeLabel = computeBoundLabel(computeBoundRight - computeBoundLeft);
 
   return (
     <svg
+      width={width}
+      height={height}
       viewBox={`0 0 ${width} ${height}`}
-      className="w-full"
+      className="block max-w-full"
       role="img"
-      aria-label="Predicted decode tokens-per-second vs context depth, with measured points overlaid"
+      aria-label={`Predicted decode tokens per second vs context depth, with measured points overlaid. ${describeSeries(resolved)}.`}
     >
       <defs>
         <clipPath id="decchart-plot-area">
@@ -122,19 +154,22 @@ export function DecodeVsDepthChart({
           <rect
             x={computeBoundLeft}
             y={margin.top}
-            width={width - margin.right - computeBoundLeft}
+            width={computeBoundRight - computeBoundLeft}
             height={plotHeight}
             fill="#f59e0b"
             opacity={0.06}
           />
-          <text
-            x={computeBoundLeft + 6}
-            y={margin.top + 12}
-            fontSize={10}
-            className="fill-amber-700 dark:fill-amber-300"
-          >
-            compute-bound (KV dequant)
-          </text>
+          {computeLabel !== null && (
+            <text
+              x={computeBoundLeft + 6}
+              y={margin.top + 12}
+              textAnchor="start"
+              fontSize={10}
+              className="fill-amber-700 dark:fill-amber-300"
+            >
+              {computeLabel}
+            </text>
+          )}
         </g>
       )}
 
@@ -150,7 +185,7 @@ export function DecodeVsDepthChart({
         orientation="y"
         scale={yScale}
         ticks={yTicks}
-        tickFormatter={(v) => `${v.toFixed(0)} tok/s`}
+        tickFormatter={yFormat}
         axisPosition={yAxisX}
         gridSize={plotWidth}
       />
@@ -169,7 +204,7 @@ export function DecodeVsDepthChart({
             <path
               key={`band-${i}`}
               d={bandPath(upper, lower)}
-              fill={seriesColor(i)}
+              fill={seriesColor(c.resolved.slot)}
               opacity={0.12}
               clipPath="url(#decchart-plot-area)"
             />
@@ -177,41 +212,55 @@ export function DecodeVsDepthChart({
         })}
 
       {curves.map((c, i) => {
-        // Predicted line uses theoreticalTps (the bandwidth-bound formula),
-        // matching what the calculator's row currently displays as the point
-        // estimate. The band (when shown) covers the lowTps/highTps range.
+        // Predicted line is the band midpoint, (lowTps + highTps) / 2 — the
+        // value the calculator row uses for its speed tier (its displayed
+        // range is lowTps–highTps). The band (when shown) covers that range;
+        // theoreticalTps (1.0×) is a ceiling above the band, not plotted.
         const linePts: Array<[number, number]> = c.points.map((p) => [
           xScale(p.depth),
-          yScale(p.theoreticalTps),
+          yScale(decodeLineTps(p)),
         ]);
         return (
           <polyline
             key={`line-${i}`}
             points={pointsToPath(linePts)}
             fill="none"
-            stroke={seriesColor(i)}
+            stroke={seriesColor(c.resolved.slot)}
             strokeWidth={2}
             clipPath="url(#decchart-plot-area)"
           />
         );
       })}
 
-      {/* Measured scatter — only OK rows (OOM rows have null tg). */}
-      {curves.flatMap((c, i) => {
-        const samples = findSamples({
-          modelId: c.resolved.series.modelId,
-          gpuId: c.resolved.series.gpuId,
-          weightQuantId: c.resolved.series.weightQuantId,
-        }).filter((s) => s.kv_quant_id === c.resolved.series.kvQuantId && s.tg_tok_s !== null);
-        return samples.map((s, j) => {
-          const cx = xScale(s.depth);
-          const cy = yScale(s.tg_tok_s as number);
-          const title = `${(s.tg_tok_s as number).toFixed(1)} tok/s @ depth=${s.depth} (${c.resolved.kvQuant.name} KV)`;
-          return (
-            <DataPoint key={`pt-${i}-${j}`} cx={cx} cy={cy} color={seriesColor(i)} title={title} />
-          );
-        });
-      })}
+      {/* Measured scatter — only OK rows (OOM rows have null tg). Markers at
+          the same (or a pixel-adjacent) depth that also overlap in y — from
+          different ctx runs or different series — get a small x-offset so they
+          don't hide each other; the spread runs once across all series, and a
+          nudged cluster at the plot's edge is kept inside it. */}
+      {decodeScatter(
+        curves.flatMap((c, seriesIndex) =>
+          seriesSamples(c.resolved.series)
+            .filter((s) => s.tg_tok_s !== null)
+            .map((s) => ({
+              depth: s.depth,
+              ctx: s.ctx,
+              tps: s.tg_tok_s as number,
+              seriesIndex,
+              resolved: c.resolved,
+            })),
+        ),
+        xScale,
+        { py: (m) => yScale(m.tps), bounds: { min: margin.left, max: width - margin.right } },
+      ).map(({ sample: m, dx }) => (
+        <DataPoint
+          // A fixture never repeats (ctx, depth) within one series.
+          key={`pt-${m.seriesIndex}-${m.ctx}-${m.depth}`}
+          cx={xScale(m.depth) + dx}
+          cy={yScale(m.tps)}
+          color={seriesColor(m.resolved.slot)}
+          title={`${m.tps.toFixed(1)} tok/s @ depth=${m.depth}, ctx=${m.ctx} (${m.resolved.kvQuant.name} KV)`}
+        />
+      ))}
     </svg>
   );
 }
