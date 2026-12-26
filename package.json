@@ -1,7 +1,7 @@
 {
   "name": "lm-calc",
   "private": true,
-  "version": "0.10.0-alpha",
+  "version": "0.11.0-alpha",
   "type": "module",
   "scripts": {
     "predev": "tsx scripts/bundle-measurements.ts",
