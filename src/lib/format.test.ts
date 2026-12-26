@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { fmtBytes, fmtGB, fmtTpsRange } from './format';
+import { fmtBytes, fmtGB, fmtLowTps, fmtTpsRange } from './format';
 
 describe('fmtGB', () => {
   test('uses two decimals below 10', () => {
@@ -32,8 +32,15 @@ describe('fmtTpsRange', () => {
     expect(fmtTpsRange(0.2, 0.5)).toBe('<1 tok/s');
   });
 
-  test('rounds to integers', () => {
+  test('rounds to integers: the low end down, the high end to nearest', () => {
     expect(fmtTpsRange(41.4, 68.9)).toBe('41 - 69 tok/s');
+    expect(fmtTpsRange(15.65, 28.8)).toBe('15 - 29 tok/s');
+  });
+
+  test('the low end never reads above a minimum it missed', () => {
+    expect(fmtLowTps(14.97)).toBe('14');
+    expect(fmtLowTps(15)).toBe('15');
+    expect(fmtLowTps(0.4)).toBe('<1');
   });
 });
 
