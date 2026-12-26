@@ -14,12 +14,12 @@ Which open-weight LLMs will actually run on your hardware, and at which quant? T
 
 | Control            | What it sets                                                                                                                                                     |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Available RAM**  | VRAM or unified-memory budget in GB                                                                                                                              |
+| **Memory**         | RAM in GiB as sold (fixed by GPU presets); converted to bytes, and capped to the GPU-usable share (~⅔–¾) on Apple Silicon                                        |
 | **Context length** | Required token context; models that don't support it are filtered out                                                                                            |
 | **Min speed**      | Minimum acceptable decode rate (tok/s); models that can't reach it are filtered out                                                                              |
 | **Weight quant**   | _Recommend best quant_ (default) lets the engine pick; selecting a specific quant locks every result to that quant                                               |
 | **KV cache quant** | _Recommend best KV cache quant_ (default) enumerates every (weight, KV) pair and picks the lowest joint quality loss; selecting a specific value locks every row |
-| **Device**         | Sets memory bandwidth used for speed estimation; pick from common Apple, Nvidia, and DDR presets or enter a custom GB/s value                                    |
+| **Device**         | Sets memory bandwidth used for speed estimation; pick from common Apple, Nvidia, AMD, Intel, and DDR presets or enter a custom GB/s value                        |
 | **Developers**     | Pill filter to include or exclude specific model families                                                                                                        |
 
 ### Results (outputs)
