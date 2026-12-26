@@ -183,13 +183,13 @@ The matrix only stresses the math when at least one config OOMs the GPU —
 otherwise the upper memory band is never tested. Pick a model whose Q4_K_M
 weights + full-context KV pressures the GPU's VRAM:
 
-| GPU VRAM | Suggested `model_id`                      | Why                                                   |
-| -------- | ----------------------------------------- | ----------------------------------------------------- |
-| 8–12 GB  | `llama-3-1-8b`                            | ~5 GB weights; long-ctx KV pushes past 12 GB          |
-| 16 GB    | `qwen3-14b`, `gemma-2-9b`                 | Mid-tier; pressures 16 GB at long context             |
-| 24 GB    | `qwen3-6-27b`, `qwen3-32b`                | Validates the 24 GB sweet spot (3090, 4090, 7900 XTX) |
-| 48 GB    | `llama-3-3-70b-instruct`                  | ~42 GB weights at Q4_K_M; tight fit                   |
-| 80+ GB   | `kimi-k2-instruct` (MoE), `deepseek-v3-2` | Validates MoE active-params and MLA KV math at scale  |
+| GPU VRAM | Suggested `model_id`                         | Why                                                      |
+| -------- | -------------------------------------------- | -------------------------------------------------------- |
+| 8–12 GB  | `llama-3-1-8b`                               | ~5 GB weights; long-ctx KV pushes past 12 GB             |
+| 16 GB    | `qwen3-14b`                                  | Mid-tier; pressures 16 GB at long context                |
+| 24 GB    | `qwen3-6-27b`, `qwen3-32b`                   | Validates the 24 GB sweet spot (3090, 4090, 7900 XTX)    |
+| 48 GB    | `llama-3-3-70b-instruct`                     | ~42 GB weights at Q4_K_M; tight fit                      |
+| 80+ GB   | `mistral-small-4-119b-2603`, `glm-4-7-flash` | MoE active params and MLA KV (~72 GB / ~19 GB at Q4_K_M) |
 
 Mismatched sizes are not pre-filtered (a 70B Q8_0 on a 12 GB card will OOM on
 every config and produce no fixture rows — `bench-import.ts` drops them). The

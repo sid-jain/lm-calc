@@ -5,6 +5,8 @@
   { "hfRepo": "deepseek-ai/DeepSeek-R1-Distill-Llama-70B" },
   { "hfRepo": "deepseek-ai/DeepSeek-V4-Pro", "activeParams": 49 },
   { "hfRepo": "deepseek-ai/DeepSeek-V4-Flash", "activeParams": 13 },
+  { "hfRepo": "deepseek-ai/DeepSeek-V4-Pro-0813", "activeParams": 49 },
+  { "hfRepo": "deepseek-ai/DeepSeek-V4-Flash-0731", "activeParams": 13 },
   { "hfRepo": "deepseek-ai/DeepSeek-V3.2", "activeParams": 37 },
   { "hfRepo": "deepseek-ai/DeepSeek-V3.2-Speciale", "activeParams": 37 },
   { "hfRepo": "deepseek-ai/DeepSeek-Math-V2", "activeParams": 37 },
@@ -17,8 +19,10 @@
   { "hfRepo": "google/gemma-3-12b-pt", "configRepo": "unsloth/gemma-3-12b-pt" },
   { "hfRepo": "google/gemma-3-27b-pt", "configRepo": "unsloth/gemma-3-27b-pt" },
   { "hfRepo": "google/gemma-4-31B" },
-  { "hfRepo": "google/gemma-4-26B-A4B", "activeParams": 4 },
-  { "hfRepo": "google/gemma-4-26B-A4B-it", "activeParams": 4 },
+  { "hfRepo": "google/gemma-4-12B" },
+  { "hfRepo": "google/gemma-4-12B-it" },
+  { "hfRepo": "google/gemma-4-26B-A4B", "activeParams": 3.8 },
+  { "hfRepo": "google/gemma-4-26B-A4B-it", "activeParams": 3.8 },
   { "hfRepo": "google/gemma-4-31B-it" },
 
   { "hfRepo": "meta-llama/Llama-3.2-1B", "configRepo": "unsloth/Llama-3.2-1B" },
@@ -38,19 +42,35 @@
 
   { "hfRepo": "microsoft/Phi-3.5-mini-instruct" },
   { "hfRepo": "microsoft/phi-4" },
+  { "hfRepo": "microsoft/Phi-4-mini-instruct" },
   { "hfRepo": "microsoft/Phi-4-reasoning-vision-15B" },
-  { "hfRepo": "microsoft/VibeVoice-ASR-HF" },
-  { "hfRepo": "microsoft/X-Reasoner-7B" },
 
   { "hfRepo": "mistralai/Mistral-7B-v0.3" },
   { "hfRepo": "mistralai/Mistral-Small-24B-Base-2501" },
   { "hfRepo": "mistralai/Mixtral-8x7B-v0.1", "activeParams": 12.88 },
   { "hfRepo": "mistralai/Mixtral-8x22B-v0.1", "activeParams": 39.0 },
+  { "hfRepo": "mistralai/Mistral-Large-4-1T-A52B", "params": 1000, "activeParams": 52 },
+  { "hfRepo": "mistralai/Mistral-Medium-3.5-128B" },
+  { "hfRepo": "mistralai/Mistral-Small-4-119B-2603", "activeParams": 6.5, "maxContext": 262144 },
+  { "hfRepo": "mistralai/Devstral-2-123B-Instruct-2512" },
+  { "hfRepo": "mistralai/Devstral-Small-2-24B-Instruct-2512", "maxContext": 262144 },
+  { "hfRepo": "mistralai/Ministral-3-3B-Instruct-2512" },
+  { "hfRepo": "mistralai/Ministral-3-8B-Instruct-2512" },
+  { "hfRepo": "mistralai/Ministral-3-14B-Instruct-2512" },
+
+  { "hfRepo": "openai/gpt-oss-20b", "activeParams": 3.6 },
+  { "hfRepo": "openai/gpt-oss-120b", "activeParams": 5.1 },
+
+  { "hfRepo": "zai-org/GLM-4.7-Flash", "activeParams": 3 },
+  { "hfRepo": "zai-org/GLM-5.3", "activeParams": 40 },
 
   { "hfRepo": "moonshotai/Kimi-K2-Thinking", "activeParams": 32 },
   { "hfRepo": "moonshotai/Kimi-K2-Instruct", "activeParams": 32.0 },
   { "hfRepo": "moonshotai/Kimi-K2.5", "activeParams": 32 },
   { "hfRepo": "moonshotai/Kimi-K2.6", "activeParams": 32 },
+  { "hfRepo": "moonshotai/Kimi-K2.7-Code", "activeParams": 32 },
+  { "hfRepo": "moonshotai/Kimi-K3", "activeParams": 104 },
+  { "hfRepo": "moonshotai/Kimi-K3.1-Pro", "activeParams": 104 },
   { "hfRepo": "moonshotai/Moonlight-16B-A3B", "activeParams": 3.0 },
 
   { "hfRepo": "Qwen/Qwen2.5-0.5B" },
@@ -83,5 +103,9 @@
   { "hfRepo": "Qwen/Qwen3.5-35B-A3B-Base", "activeParams": 3 },
   { "hfRepo": "Qwen/Qwen3.5-27B" },
   { "hfRepo": "Qwen/Qwen3.5-35B-A3B", "activeParams": 3 },
-  { "hfRepo": "Qwen/Qwen3.5-397B-A17B", "activeParams": 17 }
+  { "hfRepo": "Qwen/Qwen3.5-397B-A17B", "activeParams": 17 },
+  { "hfRepo": "Qwen/Qwen3.8-27B" },
+  { "hfRepo": "Qwen/Qwen3.8-Flash-Next", "activeParams": 6 },
+  { "hfRepo": "Qwen/Qwen3.8-2.4T-A95B", "activeParams": 95 },
+  { "hfRepo": "Qwen/Qwen4-35B-A3B", "activeParams": 3 }
 ]
