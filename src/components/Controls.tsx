@@ -3,6 +3,7 @@ import { CONTEXT_SNAPS, formatContext } from '../lib/contextSnaps';
 import { AUTO_KV_QUANT, AUTO_KV_QUANT_ID, KV_CACHE_QUANT_LEVELS } from '../lib/kvCacheQuants';
 import { AUTO_QUANT, AUTO_QUANT_ID, QUANT_LEVELS } from '../lib/quants';
 import { BW_MAX, BW_MIN, MIN_TPS_MAX, RAM_MAX, RAM_MIN } from '../lib/config';
+import { fmtGBDown } from '../lib/format';
 import {
   CATEGORY_LABELS,
   CUSTOM_DEVICE_ID,
@@ -90,13 +91,15 @@ export function Controls({
     onDevice({ id: CUSTOM_DEVICE_ID, name: 'Custom', category: 'custom', bandwidthGBps: n });
   };
   const isApple = device.category === 'apple';
+  // Rounded down: it's the budget every memory total is checked against (see fmtGBDown).
+  const usable = fmtGBDown(usableGB);
   const ramHint = ramFixed
-    ? `Fixed by device (${usableGB.toFixed(1)} GB). Offload not modeled.`
+    ? `Fixed by device (~${usable} GB). Offload not modeled.`
     : isApple
-      ? `GPU can wire ~${usableGB.toFixed(1)} GB (${Math.round(appleGpuFraction(ramGB) * 100)}% by default; raise with sysctl iogpu.wired_limit_mb).`
+      ? `GPU can wire ~${usable} GB (${Math.round(appleGpuFraction(ramGB) * 100)}% by default; raise with sysctl iogpu.wired_limit_mb).`
       : device.unifiedMemory
-        ? `Unified memory: enter what the OS lets the GPU allocate, not the total (= ${usableGB.toFixed(1)} GB).`
-        : `RAM available for the model and KV cache (= ${usableGB.toFixed(1)} GB).`;
+        ? `Unified memory: enter what the OS lets the GPU allocate, not the total (~${usable} GB).`
+        : `RAM available for the model and KV cache (~${usable} GB).`;
   return (
     <div className="space-y-4">
       {/* Row 1 — hardware: device + memory */}

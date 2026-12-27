@@ -1,5 +1,5 @@
 import { formatContext } from '../lib/contextSnaps';
-import { fmtBytes, fmtGB, fmtTpsRange } from '../lib/format';
+import { fmtBytes, fmtGB, fmtGBVsBudget, fmtTpsRange } from '../lib/format';
 import { DECODE_EFFICIENCY_HIGH, DECODE_EFFICIENCY_LOW } from '../lib/memory';
 import type { KvCacheQuant, MemoryEstimate, Model, QuantLevel, SpeedEstimate } from '../lib/types';
 
@@ -10,6 +10,8 @@ interface Props {
   contextLen: number;
   estimate: MemoryEstimate;
   speed: SpeedEstimate;
+  /** Usable memory the total is checked against; the total rounds toward that verdict. */
+  budgetGB: number;
 }
 
 export function ModelDetails({
@@ -19,6 +21,7 @@ export function ModelDetails({
   contextLen,
   estimate,
   speed,
+  budgetGB,
 }: Props): JSX.Element {
   const ctxClamped = contextLen > model.arch.maxContext;
   return (
@@ -38,7 +41,7 @@ export function ModelDetails({
         </div>
         <div>
           <dt className="text-xs text-slate-500 dark:text-slate-400">Total (point)</dt>
-          <dd className="tabular-nums">{fmtGB(estimate.totalGB)} GB</dd>
+          <dd className="tabular-nums">{fmtGBVsBudget(estimate.totalGB, budgetGB)} GB</dd>
         </div>
       </dl>
 

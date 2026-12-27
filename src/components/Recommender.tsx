@@ -119,6 +119,7 @@ export function Recommender({
                 key={r.model.id}
                 {...r}
                 contextLen={contextLen}
+                ramGB={ramGB}
                 bandwidthGBps={bandwidthGBps}
               />
             ))}

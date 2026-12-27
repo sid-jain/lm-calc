@@ -7,6 +7,8 @@ describe('rejectionLabel', () => {
     expect(rejectionLabel({ type: 'no_quant_fits_ram', minRamGB: 16.42 })).toBe('Needs ≥16.5 GB');
     expect(rejectionLabel({ type: 'no_quant_fits_ram', minRamGB: 16.04 })).toBe('Needs ≥16.1 GB');
     expect(rejectionLabel({ type: 'no_quant_fits_ram', minRamGB: 16 })).toBe('Needs ≥16.0 GB');
+    expect(rejectionLabel({ type: 'no_quant_fits_ram', minRamGB: 5.231 })).toBe('Needs ≥5.24 GB');
+    expect(rejectionLabel({ type: 'no_quant_fits_ram', minRamGB: 140.2 })).toBe('Needs ≥141 GB');
   });
 
   test('too_slow floors tps to an integer when ≥ 1', () => {
