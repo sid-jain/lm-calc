@@ -1,5 +1,13 @@
 import { describe, expect, test } from 'vitest';
-import { fmtBytes, fmtGB, fmtLowTps, fmtTpsRange } from './format';
+import {
+  fmtBytes,
+  fmtGB,
+  fmtGBDown,
+  fmtGBUp,
+  fmtGBVsBudget,
+  fmtLowTps,
+  fmtTpsRange,
+} from './format';
 
 describe('fmtGB', () => {
   test('uses two decimals below 10', () => {
@@ -16,6 +24,60 @@ describe('fmtGB', () => {
   test('uses no decimals at 100 or above', () => {
     expect(fmtGB(100)).toBe('100');
     expect(fmtGB(362.5)).toBe('363');
+  });
+
+  test('a value that rounds up into the next step uses that step', () => {
+    expect(fmtGB(9.996)).toBe('10.0');
+    expect(fmtGB(99.96)).toBe('100');
+  });
+});
+
+describe('fmtGBDown / fmtGBUp', () => {
+  test("round toward the verdict at fmtGB's precision", () => {
+    expect(fmtGBDown(11.453)).toBe('11.4');
+    expect(fmtGBUp(11.453)).toBe('11.5');
+    expect(fmtGBDown(4.719)).toBe('4.71');
+    expect(fmtGBUp(4.711)).toBe('4.72');
+    expect(fmtGBDown(362.9)).toBe('362');
+    expect(fmtGBUp(362.1)).toBe('363');
+  });
+
+  test('values already on the grid are unchanged, despite float noise', () => {
+    // 4.7 * 100 is 470.00000000000006 and 0.29 * 100 is 28.999999999999996.
+    expect(fmtGBUp(4.7)).toBe('4.70');
+    expect(fmtGBDown(0.29)).toBe('0.29');
+    expect(fmtGBUp(16)).toBe('16.0');
+    expect(fmtGBDown(16)).toBe('16.0');
+  });
+
+  test('rounding up across a precision step formats at the new step', () => {
+    expect(fmtGBUp(9.995)).toBe('10.0');
+    expect(fmtGBUp(99.95)).toBe('100');
+    expect(fmtGBDown(99.99)).toBe('99.9');
+  });
+});
+
+describe('fmtGBVsBudget', () => {
+  test('a total never lands on the wrong side of the shown budget', () => {
+    // Deterministic LCG so a failure is reproducible.
+    let seed = 1;
+    const rand = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    for (let i = 0; i < 20000; i++) {
+      const budget = 0.5 + rand() * 300;
+      // Totals within ±2% of the budget, where rounding can collide.
+      const total = budget * (0.98 + rand() * 0.04);
+      const shownBudget = Number(fmtGBDown(budget));
+      const shownTotal = Number(fmtGBVsBudget(total, budget));
+      if (total > budget) expect(shownTotal).toBeGreaterThan(shownBudget);
+      else expect(shownTotal).toBeLessThanOrEqual(shownBudget);
+    }
+  });
+
+  test('the over-budget case from the "Why not" table', () => {
+    // 2/3 of 16 GiB is 11.45 GB; nearest rounding showed both as "11.5".
+    expect(fmtGBDown(11.453)).toBe('11.4');
+    expect(fmtGBVsBudget(11.48, 11.453)).toBe('11.5');
+    expect(fmtGBVsBudget(11.44, 11.453)).toBe('11.4');
   });
 });
 

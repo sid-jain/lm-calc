@@ -14,6 +14,7 @@ const REJECTION_TONES: Record<RejectionReason['type'], string> = {
 
 interface Props extends RejectedRecommendation {
   contextLen: number;
+  ramGB: number;
   bandwidthGBps: number;
 }
 
@@ -22,6 +23,7 @@ export function RejectedRow({
   filterReasons,
   hardwareReasons,
   contextLen,
+  ramGB,
   bandwidthGBps,
   probedQuant,
   probedKv,
@@ -45,6 +47,7 @@ export function RejectedRow({
       contextLen={contextLen}
       estimate={estimate}
       speed={speed}
+      budgetGB={ramGB}
       muted
       rightSlot={
         <>

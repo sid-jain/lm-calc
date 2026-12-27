@@ -1,13 +1,14 @@
 import { formatContext } from './contextSnaps';
-import { fmtLowTps } from './format';
+import { fmtGBUp, fmtLowTps } from './format';
 import { QUANT_LEVELS } from './quants';
 import type { RejectionReason } from './recommender';
 
 export function rejectionLabel(reason: RejectionReason): string {
   switch (reason.type) {
     case 'no_quant_fits_ram':
-      // Round toward the verdict: 16.04 GB must not print as "16.0" next to a 16 GB budget.
-      return `Needs ≥${(Math.ceil(reason.minRamGB * 10) / 10).toFixed(1)} GB`;
+      // Over budget, so rounded up (fmtGBUp): 16.04 GB must not print as "16.0" next to a
+      // 16 GB budget. The expanded row's Total rounds the same way, so the two match.
+      return `Needs ≥${fmtGBUp(reason.minRamGB)} GB`;
     case 'too_slow':
       // Floored (fmtLowTps), so 9.6 tok/s against a 10 tok/s minimum doesn't read "Max 10".
       return `Max ${fmtLowTps(reason.maxLowTps)} tok/s`;

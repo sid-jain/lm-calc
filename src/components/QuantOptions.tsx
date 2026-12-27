@@ -1,11 +1,13 @@
 import { useId } from 'react';
-import { fmtGB, fmtLowTps } from '../lib/format';
+import { fmtGBDown, fmtGBUp, fmtLowTps } from '../lib/format';
 import { optionReasonLabel, optionReasonTitle } from '../lib/optionLabel';
 import type { QuantOption } from '../lib/recommender';
 
 interface Props {
   options: QuantOption[];
 }
+
+const overBudget = (o: QuantOption) => o.reasons.some((r) => r.type === 'over_budget');
 
 // "Why not a higher-quality quant?" for a match: the pick and every combo Auto tried that
 // was at least as good on quality, with why each lost. Hidden when nothing beat or tied
@@ -61,11 +63,11 @@ export function QuantOptions({ options }: Props): JSX.Element | null {
                   {o.quant.name} / {o.kvQuant.name}
                 </th>
                 <td className="py-0.5 pr-2 sm:pr-3 text-right">{o.loss.toFixed(3)}</td>
-                {/* Rounded to nearest like the Total line above; the budget hint is rounded
-                    too (~11.5 GB / = 16.0 GB), so the Result column carries the verdict.
-                    Worst tok/s is floored instead: Min speed checks exactly that number. */}
+                {/* Rounded toward the verdict like the Total line above and the budget hint
+                    (see fmtGBDown), so a Too big row never shows a number within the budget.
+                    Worst tok/s is floored: Min speed checks exactly that number. */}
                 <td className="whitespace-nowrap py-0.5 pr-2 sm:pr-3 text-right">
-                  {fmtGB(o.estimate.totalGB)} GB
+                  {`${overBudget(o) ? fmtGBUp(o.estimate.totalGB) : fmtGBDown(o.estimate.totalGB)} GB`}
                 </td>
                 <td className="whitespace-nowrap py-0.5 pr-2 sm:pr-3 text-right">
                   {fmtLowTps(o.speed.lowTps)}

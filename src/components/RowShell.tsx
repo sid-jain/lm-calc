@@ -9,6 +9,8 @@ interface Props {
   contextLen: number;
   estimate: MemoryEstimate;
   speed: SpeedEstimate;
+  /** Usable memory, for rounding the Total line toward its verdict. */
+  budgetGB: number;
   /** Extra badges rendered after the MoE badge (e.g. quant tag, ctx-clamped warning). */
   badges?: ReactNode;
   /** Right-aligned content: metrics for matches, rejection reasons for filtered-out. */
@@ -26,6 +28,7 @@ export function RowShell({
   contextLen,
   estimate,
   speed,
+  budgetGB,
   badges,
   rightSlot,
   muted = false,
@@ -73,6 +76,7 @@ export function RowShell({
             contextLen={contextLen}
             estimate={estimate}
             speed={speed}
+            budgetGB={budgetGB}
           />
           {renderExtraDetails?.()}
         </>

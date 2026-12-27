@@ -56,6 +56,8 @@ Worse-quality combos aren't listed (their answer is always "more quality loss"),
 
 RAM and speed failures are computed independently: a model can show both if it's too large _and_ too slow on your bandwidth.
 
+Numbers checked against a limit are rounded toward the verdict, so one never looks like it's on the wrong side: the usable-memory budget and totals that fit it round down, totals over it round up, and the low end of a speed range (what **Min speed** checks) rounds down.
+
 ## Methodology
 
 See [METHODOLOGY.md](METHODOLOGY.md). It is also rendered directly in the app (click **Methodology** in the header).

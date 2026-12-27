@@ -47,6 +47,7 @@ export function ModelRow({
       contextLen={contextLen}
       estimate={estimate}
       speed={speed}
+      budgetGB={ramGB}
       renderExtraDetails={explain && (() => <QuantOptions options={explain()} />)}
       badges={
         <>
